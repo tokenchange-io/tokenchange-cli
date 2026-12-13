@@ -11,6 +11,11 @@ pub struct ResolvedCredentials {
     pub token: String,
 }
 
+pub struct ContextStatus {
+    pub base_url: String,
+    pub authenticated: bool,
+}
+
 trait CredentialStore {
     fn load(&self, account: &str) -> Result<Option<String>, Error>;
     fn save(&self, account: &str, value: &str) -> Result<(), Error>;
@@ -69,6 +74,18 @@ pub fn selected_base_url(base_url: Option<&str>) -> Result<String, Error> {
     selected_base_url_with(base_url, &KeychainStore)
 }
 
+/// Inspect the effective context without printing or validating a token.
+///
+/// # Errors
+///
+/// Returns an error for an invalid base URL or a keychain failure.
+pub fn status(
+    provided_token: Option<&str>,
+    base_url: Option<&str>,
+) -> Result<ContextStatus, Error> {
+    status_with(provided_token, base_url, &KeychainStore)
+}
+
 /// Save a token and its base URL in the OS keychain.
 ///
 /// The URL becomes the active environment for subsequent commands without an override. Returns
@@ -117,6 +134,22 @@ fn selected_base_url_with<S: CredentialStore>(
         Some(base_url) => account(&base_url),
         None => account(DEFAULT_BASE_URL),
     }
+}
+
+fn status_with<S: CredentialStore>(
+    provided_token: Option<&str>,
+    base_url: Option<&str>,
+    store: &S,
+) -> Result<ContextStatus, Error> {
+    let base_url = selected_base_url_with(base_url, store)?;
+    let authenticated = match provided_token {
+        Some(token) => !token.trim().is_empty(),
+        None => store.load(&base_url)?.is_some(),
+    };
+    Ok(ContextStatus {
+        base_url,
+        authenticated,
+    })
 }
 
 fn resolve_with<S: CredentialStore>(
@@ -266,6 +299,38 @@ mod tests {
             .expect("missing token");
         assert!(error.to_string().contains(DEFAULT_BASE_URL));
         assert!(error.to_string().contains("tokenchange auth login"));
+    }
+
+    #[test]
+    fn status_reports_the_effective_context_and_credential_availability() {
+        let store = MemoryStore::default();
+        let initial = status_with(None, None, &store).expect("initial status");
+        assert_eq!(initial.base_url, "https://api.tokenchange.io/");
+        assert!(!initial.authenticated);
+
+        save_with(
+            Some("https://testing.tokenchange.io"),
+            "tcg_testing",
+            &store,
+        )
+        .expect("save testing");
+        let active = status_with(None, None, &store).expect("active status");
+        assert_eq!(active.base_url, "https://testing.tokenchange.io/");
+        assert!(active.authenticated);
+
+        let overridden = status_with(
+            Some("tcg_override"),
+            Some("https://api.tokenchange.io"),
+            &store,
+        )
+        .expect("overridden status");
+        assert_eq!(overridden.base_url, "https://api.tokenchange.io/");
+        assert!(overridden.authenticated);
+        assert!(
+            !status_with(Some(" "), Some("https://api.tokenchange.io"), &store)
+                .expect("blank token status")
+                .authenticated
+        );
     }
 
     #[test]

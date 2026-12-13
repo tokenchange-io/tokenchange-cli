@@ -35,6 +35,20 @@ fn invoke(server: &MockServer, args: &[&str]) {
         .stdout("{\"ok\":true}\n");
 }
 
+#[test]
+fn auth_status_shows_overrides_without_contacting_a_server() {
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", "https://testing.tokenchange.io")
+        .args(["--compact", "auth", "status"])
+        .assert()
+        .success()
+        .stdout(
+            "{\"authenticated\":true,\"base_url\":\"https://testing.tokenchange.io/\",\"base_url_override\":true,\"credential_override\":true,\"credential_source\":\"override\"}\n",
+        );
+}
+
 #[tokio::test]
 async fn failed_login_reports_identity_validation_failure() {
     let server = MockServer::start().await;

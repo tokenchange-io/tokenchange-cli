@@ -65,7 +65,7 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Log in, switch base-URL contexts, or log out using the OS keychain.
+    /// Log in, inspect and switch base-URL contexts, or log out using the OS keychain.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,

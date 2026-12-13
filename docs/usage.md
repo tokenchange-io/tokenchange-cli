@@ -89,6 +89,18 @@ Switching requires an existing keychain token for that base URL and does not cha
 Use `tokenchange --base-url <URL> auth login` to create a login for a new context. Explicit base-URL
 overrides affect one invocation without changing the active context.
 
+### Inspect the current context
+
+```sh
+tokenchange auth status
+```
+
+Status prints the effective base URL, whether non-empty credentials are available, their source,
+and whether command-line or environment overrides are active. It reads local state only and never
+prints the token. A stored or overridden credential is not validated until a server request runs.
+
+Use `tokenchange --compact auth status | jq -r '.base_url'` for scripting.
+
 ### Log out
 
 ```sh
@@ -145,14 +157,15 @@ Global options can appear before or after subcommands:
 | Command | Description |
 | --- | --- |
 | `tokenchange auth login` | Verify identity and save an API token, then activate its base URL |
+| `tokenchange auth status` | Show the effective context and credential availability |
 | `tokenchange auth switch <BASE_URL>` | Activate a previously saved base-URL login |
 | `tokenchange auth logout` | Delete the keychain token for the selected base URL |
 | `tokenchange update --check` | Check GitHub Releases without installing |
 | `tokenchange update` | Download and install the latest available update |
 
-`auth switch` and `auth logout` manage local keychain entries. `auth login` additionally makes an
-authenticated identity request to verify the supplied token. `update` uses the release service. All
-auth commands use the selected base URL to choose a keychain entry.
+`auth status`, `auth switch`, and `auth logout` manage or inspect local keychain entries. `auth
+login` additionally makes an authenticated identity request to verify the supplied token. `update`
+uses the release service. All auth commands use the selected base URL to choose a keychain entry.
 
 ## Resource commands
 

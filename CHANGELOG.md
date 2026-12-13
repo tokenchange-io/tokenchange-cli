@@ -7,8 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
 ### Added
 
+- `auth status` shows the effective context, credential availability, and active overrides.
 - Successful logins save an active base-URL context for subsequent commands.
 - `auth switch <BASE_URL>` selects another previously saved login.
 - Login verifies tokens with `GET /v1/me` before changing saved credentials and returns the
