@@ -1,10 +1,14 @@
 mod auth;
 mod billing;
+pub mod confirm;
 mod keys;
 mod models;
 mod provider;
 mod usage;
 
+use std::io::{self, Write};
+
+use clap::CommandFactory;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
 
@@ -43,6 +47,7 @@ pub async fn run(cli: Cli) -> Result<Option<Value>, Error> {
             .map(Some);
         }
         Command::Update { check } => return update::run(*check).map(Some),
+        Command::Completions { shell } => return completions(*shell).map(|()| None),
         _ => {}
     }
 
@@ -55,9 +60,25 @@ pub async fn run(cli: Cli) -> Result<Option<Value>, Error> {
         Command::Usage { command } => usage::run(&client, options, command).await,
         Command::Billing { command } => billing::run(&client, options, command).await,
         Command::Provider { command } => provider::run(&client, options, command).await,
-        Command::Auth { .. } | Command::Update { .. } => {
+        Command::Auth { .. } | Command::Update { .. } | Command::Completions { .. } => {
             unreachable!("local commands returned before API client creation")
         }
+    }
+}
+
+fn completions(shell: clap_complete::Shell) -> Result<(), Error> {
+    let mut command = Cli::command();
+    let name = command.get_name().to_owned();
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut command, name, &mut script);
+
+    let stdout = io::stdout();
+    let mut writer = stdout.lock();
+    match writer.write_all(&script).and_then(|()| writer.flush()) {
+        Ok(()) => Ok(()),
+        // A closed pipe (for example `| head`) is not a failure worth reporting.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 

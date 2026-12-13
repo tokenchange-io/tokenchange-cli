@@ -32,9 +32,10 @@ Your token stays in the operating system keychain—never in a plaintext config 
 ## Why TokenChange CLI?
 
 - **Secure by default.** OS keychain storage, no-echo login, and environment overrides.
-- **Human first.** Concise, resource-specific output with copyable IDs and opt-in JSON for scripts.
-- **Automation-ready.** Compact JSON, request IDs, and idempotent mutations.
-- **Cross-platform.** Native builds for Linux, macOS, and Windows.
+- **Human first.** Concise, resource-specific output with copyable IDs, credits shown as credits, and opt-in JSON for scripts.
+- **Automation-ready.** Compact JSON, stable exit codes, request IDs, and idempotent mutations.
+- **Safe by default.** Destructive commands confirm before running and support `--yes`.
+- **Cross-platform.** Native builds for Linux, macOS, and Windows, with shell completions.
 - **Easy to update.** Check for releases or self-update with `tokenchange update`.
 
 ```sh

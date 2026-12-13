@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand, ValueEnum};
 
-use super::Page;
+use super::{Capability, Page};
 
 #[derive(Debug, Subcommand)]
 pub enum ModelsCommand {
@@ -26,8 +26,8 @@ pub enum ModelEndpointsCommand {
 #[derive(Debug, Args)]
 pub struct ListModelsArgs {
     /// Filter by a model or endpoint capability, such as tools or vision.
-    #[arg(long)]
-    pub capability: Option<String>,
+    #[arg(long, value_enum)]
+    pub capability: Option<Capability>,
 }
 
 #[derive(Debug, Args)]
@@ -55,8 +55,8 @@ pub struct ModelEndpointsArgs {
     pub order: Option<SortOrder>,
 
     /// Filter by endpoint capability, such as tools or `structured_output`.
-    #[arg(long)]
-    pub capability: Option<String>,
+    #[arg(long, value_enum)]
+    pub capability: Option<Capability>,
 
     /// Filter by an exact quantization label.
     #[arg(long)]

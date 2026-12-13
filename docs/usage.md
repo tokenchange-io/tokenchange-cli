@@ -101,6 +101,15 @@ prints the token. A stored or overridden credential is not validated until a ser
 
 Use `tokenchange --json --compact auth status | jq -r '.base_url'` for scripting.
 
+### List saved contexts
+
+```sh
+tokenchange auth contexts
+```
+
+Contexts lists every base URL with a saved login and marks the active one. It reads local state
+only and never prints tokens. Use it to discover which URL to pass to `auth switch`.
+
 ### Log out
 
 ```sh
@@ -148,10 +157,13 @@ Global options can appear before or after subcommands:
 | `--base-url <URL>` | `TOKENCHANGE_BASE_URL` | Override the active context for one invocation |
 | `--timeout <SECONDS>` | — | Request timeout, from 1 to 300 seconds (default: 35) |
 | `--request-id <ID>` | — | Send an `X-Request-Id` for support and log correlation |
-| `--json` | — | Emit JSON for scripting instead of human-readable tables |
+| `--json` | — | Emit JSON for scripting instead of human-readable output |
 | `--compact` | — | Emit one-line JSON instead of pretty JSON; requires `--json` |
 | `--version` | — | Print the CLI version |
 | `--help` | — | Print contextual help |
+
+A `--yes` flag is available on the destructive `keys revoke` and `provider endpoints delete`
+commands to skip the confirmation prompt.
 
 ## Local commands
 
@@ -159,10 +171,12 @@ Global options can appear before or after subcommands:
 | --- | --- |
 | `tokenchange auth login` | Verify identity and save an API token, then activate its base URL |
 | `tokenchange auth status` | Show the effective context and credential availability |
+| `tokenchange auth contexts` | List saved base-URL contexts and mark the active one |
 | `tokenchange auth switch <BASE_URL>` | Activate a previously saved base-URL login |
 | `tokenchange auth logout` | Delete the keychain token for the selected base URL |
 | `tokenchange update --check` | Check GitHub Releases without installing |
 | `tokenchange update` | Download and install the latest available update |
+| `tokenchange completions <SHELL>` | Print a shell completion script |
 
 `auth status`, `auth switch`, and `auth logout` manage or inspect local keychain entries. `auth
 login` additionally makes an authenticated identity request to verify the supplied token. `update`
@@ -226,6 +240,10 @@ Otherwise the key uses the `all` scope. The `all` scope cannot be combined with 
 `endpoints` scope requires at least one endpoint ID. Key secrets are returned only by create and
 rotate; save them from the original successful response.
 
+`keys revoke` is irreversible and prompts for confirmation. Pass `--yes` to skip the prompt. Without
+`--yes`, the command refuses to run when standard input is not an interactive terminal, so scripts
+must opt in explicitly.
+
 ### Usage and billing
 
 ```sh
@@ -259,13 +277,19 @@ shell history. Provider endpoint updates fully replace the editable configuratio
 required URL, pricing, and slot value. Optional model name, context window, quantization, and
 capabilities reset or clear when omitted. Only the upstream bearer token is preserved when omitted.
 
+`provider endpoints delete` soft-retires an endpoint and prompts for confirmation. Pass `--yes` to
+skip the prompt; without it the command refuses to run outside an interactive terminal.
+
 ## Output and scripting
 
 By default, resource responses and local command results are concise and human-readable. Lists use
 intentional, resource-specific columns. Resource details and authentication results use labelled
 fields instead of tables. Descriptions and secondary metadata are omitted from normal output, and
-IDs, URLs, and secrets stay on a single line for easy copying. Use `--json` to access every response
-field. Commands with no response body, such as successful endpoint deletion, produce no output.
+IDs, URLs, and secrets stay on a single line for easy copying. Monetary microcredit fields, such as
+balances, transaction amounts, and provider earnings, are shown as whole credits in human output;
+the exact integer microcredit values remain available through `--json`. Use `--json` to access every
+response field. Commands with no response body, such as successful endpoint deletion, produce no
+output.
 
 For scripts, opt into JSON with `--json`. Pretty JSON is the default JSON format; add `--compact`
 for one-line JSON:
@@ -279,6 +303,22 @@ tokenchange auth status --json | jq '{authenticated, base_url}'
 `--compact` without `--json` is rejected so human-readable mode is never compressed accidentally.
 Errors go to standard error and produce a nonzero exit status. Server error codes, request IDs, and
 `Retry-After` values are included when supplied.
+
+### Exit codes
+
+Failures use stable exit codes so scripts can branch on the kind of error:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | A general failure that does not fit a more specific category |
+| `2` | Invalid usage or configuration, including a missing or empty token |
+| `3` | A destructive confirmation was declined or could not be read |
+| `4` | Authentication or authorization was rejected (HTTP 401 or 403) |
+| `5` | The requested resource was not found (HTTP 404) |
+| `6` | The request was rate limited (HTTP 429) |
+| `7` | A network or transport failure before a response was received |
+| `8` | The server reported an error (HTTP 5xx) |
 
 List commands accept `--limit 1..100` and `--cursor <CURSOR>` where supported. Pass the returned
 `next_cursor` to retrieve the next page:
@@ -304,3 +344,24 @@ the gateway; save the secret from the original response.
 
 Set `--request-id <ID>` to correlate a command with gateway logs and support requests. The default
 request timeout is 35 seconds and can be changed with `--timeout <SECONDS>`.
+
+## Shell completions
+
+Generate a completion script for your shell and load it from your shell configuration:
+
+```sh
+# Bash
+tokenchange completions bash > ~/.local/share/bash-completion/completions/tokenchange
+
+# Zsh (ensure the directory is on your $fpath)
+tokenchange completions zsh > ~/.zfunc/_tokenchange
+
+# Fish
+tokenchange completions fish > ~/.config/fish/completions/tokenchange.fish
+
+# PowerShell (add to your profile)
+tokenchange completions powershell | Out-String | Invoke-Expression
+```
+
+Supported shells are `bash`, `zsh`, `fish`, `powershell`, and `elvish`. Regenerate the script after
+upgrading the CLI so new commands and flags complete correctly.

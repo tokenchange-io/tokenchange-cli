@@ -6,6 +6,7 @@ pub mod provider;
 pub mod usage;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 use serde::Serialize;
 
 pub use self::auth::AuthCommand;
@@ -105,6 +106,12 @@ pub enum Command {
         #[command(subcommand)]
         command: ProviderCommand,
     },
+    /// Generate a shell completion script for your shell.
+    Completions {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 #[derive(Debug, Default, Clone, Args)]
@@ -125,6 +132,13 @@ impl IdempotencyArgs {
             ..base
         }
     }
+}
+
+#[derive(Debug, Default, Clone, Copy, Args)]
+pub struct ConfirmArgs {
+    /// Skip the confirmation prompt. Required for non-interactive use.
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, ValueEnum)]

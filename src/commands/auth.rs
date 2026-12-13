@@ -24,6 +24,7 @@ pub async fn run(
     match command {
         AuthCommand::Login => login(base_url, provided_token, timeout, options).await,
         AuthCommand::Status => status(base_url, provided_token),
+        AuthCommand::Contexts => contexts(),
         AuthCommand::Switch { base_url } => switch(base_url),
         AuthCommand::Logout => logout(base_url, provided_token.is_some()),
     }
@@ -84,6 +85,19 @@ fn status(base_url: Option<&str>, provided_token: Option<&str>) -> Result<Value,
         "credential_override": provided_token.is_some(),
         "credential_source": source
     }))
+}
+
+fn contexts() -> Result<Value, Error> {
+    let data: Vec<Value> = credentials::contexts()?
+        .into_iter()
+        .map(|context| {
+            json!({
+                "base_url": context.base_url,
+                "active": context.active
+            })
+        })
+        .collect();
+    Ok(json!({ "data": data }))
 }
 
 fn switch(base_url: &str) -> Result<Value, Error> {

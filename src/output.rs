@@ -92,11 +92,11 @@ const TRANSACTION_COLUMNS: &[Column] = &[
     },
     Column {
         field: "amount_micro",
-        label: "Amount (micro)",
+        label: "Amount",
     },
     Column {
         field: "balance_after_micro",
-        label: "Balance (micro)",
+        label: "Balance",
     },
     Column {
         field: "created_at",
@@ -202,11 +202,21 @@ const EARNINGS_COLUMNS: &[Column] = &[
     },
     Column {
         field: "charged_micro",
-        label: "Charged (micro)",
+        label: "Charged",
     },
     Column {
         field: "earned_micro",
-        label: "Earned (micro)",
+        label: "Earned",
+    },
+];
+const CONTEXT_COLUMNS: &[Column] = &[
+    Column {
+        field: "base_url",
+        label: "Base URL",
+    },
+    Column {
+        field: "active",
+        label: "Active",
     },
 ];
 const FALLBACK_COLUMNS: &[Column] = &[
@@ -294,7 +304,10 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
         .iter()
         .filter(|(name, _)| include_detail_field(name))
         .filter(|(_, value)| !matches!(value, Value::Object(_) | Value::Array(_)))
-        .map(|(name, value)| format!("{}: {}", label(name), inline(value)))
+        .map(|(name, value)| {
+            let (label, rendered) = detail_field(name, value);
+            format!("{label}: {rendered}")
+        })
         .collect();
     if !fields.is_empty() {
         sections.push(fields.join("\n"));
@@ -363,11 +376,69 @@ fn records(values: &[Value]) -> String {
                         matches!(column.field, "input_per_million" | "output_per_million")
                             .then(|| &object["pricing"][column.field])
                     })
-                    .map_or_else(|| "-".into(), inline)
+                    .map_or_else(|| "-".into(), |value| cell(column.field, value))
             }));
         }
     }
     table.to_string()
+}
+
+fn cell(field: &str, value: &Value) -> String {
+    if is_micro_field(field)
+        && let Some(micro) = value.as_i64()
+    {
+        return format_credits(micro);
+    }
+    inline(value)
+}
+
+fn detail_field(name: &str, value: &Value) -> (String, String) {
+    if is_micro_field(name)
+        && let Some(micro) = value.as_i64()
+    {
+        return (credit_label(name), format_credits(micro));
+    }
+    (label(name), inline(value))
+}
+
+fn is_micro_field(name: &str) -> bool {
+    name.ends_with("_micro")
+}
+
+/// Rename a microcredit field so the human label reflects whole credits.
+fn credit_label(name: &str) -> String {
+    label(name.strip_suffix("_micro").unwrap_or(name))
+}
+
+/// Render an integer count of microcredits as grouped whole credits.
+///
+/// One credit is one million microcredits. The exact integer stays available through `--json`.
+fn format_credits(micro: i64) -> String {
+    let negative = micro < 0;
+    let magnitude = micro.unsigned_abs();
+    let whole = magnitude / 1_000_000;
+    let fraction = magnitude % 1_000_000;
+
+    let mut grouped = String::new();
+    let digits = whole.to_string();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+
+    let mut rendered = String::new();
+    if negative {
+        rendered.push('-');
+    }
+    rendered.push_str(&grouped);
+    if fraction != 0 {
+        let fractional = format!("{fraction:06}");
+        rendered.push('.');
+        rendered.push_str(fractional.trim_end_matches('0'));
+    }
+    rendered
 }
 
 fn columns_for(value: &Value) -> &'static [Column] {
@@ -375,7 +446,9 @@ fn columns_for(value: &Value) -> &'static [Column] {
         return FALLBACK_COLUMNS;
     };
     let has = |field: &str| object.contains_key(field);
-    if has("endpoint_slug") {
+    if has("base_url") && has("active") {
+        CONTEXT_COLUMNS
+    } else if has("endpoint_slug") {
         EARNINGS_COLUMNS
     } else if has("key_prefix") {
         KEY_COLUMNS
@@ -536,6 +609,44 @@ mod tests {
         assert!(output.starts_with("Secret: ask_secret-value\n\nKey\n"));
         assert!(output.contains("ID: key-1"));
         assert!(!output.contains('┌'));
+    }
+
+    #[test]
+    fn microcredits_render_as_grouped_whole_credits() {
+        assert_eq!(format_credits(0), "0");
+        assert_eq!(format_credits(1_000_000), "1");
+        assert_eq!(format_credits(4_425_214_715), "4,425.214715");
+        assert_eq!(format_credits(1_500_000), "1.5");
+        assert_eq!(format_credits(-2_000_000), "-2");
+        assert_eq!(format_credits(500_000), "0.5");
+    }
+
+    #[test]
+    fn balance_detail_shows_credits_and_hides_raw_micro() {
+        let output = human_output(&json!({
+            "balance_micro": 4_425_214_715_i64,
+            "currency": "CREDITS"
+        }));
+        assert!(output.contains("Balance: 4,425.214715"));
+        assert!(!output.contains("Balance Micro"));
+        assert!(!output.contains("4425214715"));
+    }
+
+    #[test]
+    fn transaction_amounts_render_as_credits() {
+        let output = human_output(&json!({
+            "data": [{
+                "id": "txn-1",
+                "kind": "spend",
+                "amount_micro": -1_500_000_i64,
+                "balance_after_micro": 2_000_000_i64,
+                "created_at": "2026-01-01T00:00:00Z"
+            }]
+        }));
+        assert!(output.contains("-1.5"));
+        assert!(output.contains('2'));
+        assert!(!output.contains("1500000"));
+        assert!(!output.contains("(micro)"));
     }
 
     #[test]

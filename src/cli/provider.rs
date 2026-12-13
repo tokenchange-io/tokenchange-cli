@@ -2,7 +2,7 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 use url::Url;
 
-use super::{Capability, IdempotencyArgs, Page};
+use super::{Capability, ConfirmArgs, IdempotencyArgs, Page};
 
 #[derive(Debug, Subcommand)]
 pub enum ProviderCommand {
@@ -28,7 +28,7 @@ pub enum ProviderEndpointsCommand {
     /// Fully replace an endpoint's editable configuration.
     Update(UpdateEndpointArgs),
     /// Soft-retire an endpoint.
-    Delete(EndpointArgs),
+    Delete(DeleteEndpointArgs),
     /// Pause an active endpoint.
     Pause(EndpointMutationArgs),
     /// Resume a paused endpoint.
@@ -53,6 +53,15 @@ pub struct EndpointMutationArgs {
 
     #[command(flatten)]
     pub idempotency: IdempotencyArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct DeleteEndpointArgs {
+    #[command(flatten)]
+    pub endpoint: EndpointArgs,
+
+    #[command(flatten)]
+    pub confirm: ConfirmArgs,
 }
 
 #[derive(Debug, Args)]

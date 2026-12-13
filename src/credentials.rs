@@ -5,6 +5,7 @@ use crate::error::Error;
 
 const KEYCHAIN_SERVICE: &str = "io.tokenchange.cli";
 const ACTIVE_BASE_URL_ACCOUNT: &str = "active-base-url";
+const CONTEXT_INDEX_ACCOUNT: &str = "context-index";
 
 pub struct ResolvedCredentials {
     pub base_url: String,
@@ -14,6 +15,11 @@ pub struct ResolvedCredentials {
 pub struct ContextStatus {
     pub base_url: String,
     pub authenticated: bool,
+}
+
+pub struct Context {
+    pub base_url: String,
+    pub active: bool,
 }
 
 trait CredentialStore {
@@ -98,6 +104,15 @@ pub fn save(base_url: Option<&str>, token: &str) -> Result<String, Error> {
     save_with(base_url, token, &KeychainStore)
 }
 
+/// List saved base-URL contexts, marking the active one.
+///
+/// # Errors
+///
+/// Returns an error for a keychain failure.
+pub fn contexts() -> Result<Vec<Context>, Error> {
+    contexts_with(&KeychainStore)
+}
+
 /// Activate a previously saved login without changing its token.
 ///
 /// # Errors
@@ -120,6 +135,63 @@ pub fn delete(base_url: Option<&str>) -> Result<(String, bool), Error> {
 
 fn account(base_url: &str) -> Result<String, Error> {
     normalize_base_url(base_url).map(|url| url.as_str().to_owned())
+}
+
+fn load_index<S: CredentialStore>(store: &S) -> Result<Vec<String>, Error> {
+    let Some(raw) = store.load(CONTEXT_INDEX_ACCOUNT)? else {
+        return Ok(Vec::new());
+    };
+    Ok(raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect())
+}
+
+fn index_insert<S: CredentialStore>(store: &S, base_url: &str) -> Result<(), Error> {
+    let mut index = load_index(store)?;
+    if index.iter().any(|entry| entry == base_url) {
+        return Ok(());
+    }
+    index.push(base_url.to_owned());
+    index.sort();
+    store.save(CONTEXT_INDEX_ACCOUNT, &index.join("\n"))
+}
+
+fn index_remove<S: CredentialStore>(store: &S, base_url: &str) -> Result<(), Error> {
+    let mut index = load_index(store)?;
+    let before = index.len();
+    index.retain(|entry| entry != base_url);
+    if index.len() == before {
+        return Ok(());
+    }
+    if index.is_empty() {
+        store.delete(CONTEXT_INDEX_ACCOUNT)?;
+    } else {
+        store.save(CONTEXT_INDEX_ACCOUNT, &index.join("\n"))?;
+    }
+    Ok(())
+}
+
+fn contexts_with<S: CredentialStore>(store: &S) -> Result<Vec<Context>, Error> {
+    let active = store.load(ACTIVE_BASE_URL_ACCOUNT)?;
+    let mut base_urls = load_index(store)?;
+    // Include the active context even if it predates the saved index.
+    if let Some(active) = &active
+        && !base_urls.iter().any(|entry| entry == active)
+    {
+        base_urls.push(active.clone());
+        base_urls.sort();
+    }
+    let contexts = base_urls
+        .into_iter()
+        .map(|base_url| Context {
+            active: active.as_deref() == Some(base_url.as_str()),
+            base_url,
+        })
+        .collect();
+    Ok(contexts)
 }
 
 fn selected_base_url_with<S: CredentialStore>(
@@ -182,6 +254,7 @@ fn save_with<S: CredentialStore>(
     let base_url = selected_base_url_with(base_url, store)?;
     store.save(&base_url, token)?;
     store.save(ACTIVE_BASE_URL_ACCOUNT, &base_url)?;
+    index_insert(store, &base_url)?;
     Ok(base_url)
 }
 
@@ -194,6 +267,7 @@ fn switch_with<S: CredentialStore>(base_url: &str, store: &S) -> Result<String, 
     }
 
     store.save(ACTIVE_BASE_URL_ACCOUNT, &base_url)?;
+    index_insert(store, &base_url)?;
     Ok(base_url)
 }
 
@@ -207,6 +281,7 @@ fn delete_with<S: CredentialStore>(
     if delete_active {
         store.delete(ACTIVE_BASE_URL_ACCOUNT)?;
     }
+    index_remove(store, &base_url)?;
     Ok((base_url, deleted))
 }
 
@@ -359,6 +434,51 @@ mod tests {
         let error = switch_with("https://testing.tokenchange.io", &MemoryStore::default())
             .expect_err("unknown context must fail");
         assert!(error.to_string().contains("no saved login exists"));
+    }
+
+    #[test]
+    fn contexts_list_saved_logins_and_mark_the_active_one() {
+        let store = MemoryStore::default();
+        save_with(Some("https://api.tokenchange.io"), "tcg_prod", &store).expect("save production");
+        save_with(
+            Some("https://testing.tokenchange.io"),
+            "tcg_testing",
+            &store,
+        )
+        .expect("save testing");
+
+        let contexts = contexts_with(&store).expect("contexts");
+        let listed: Vec<(&str, bool)> = contexts
+            .iter()
+            .map(|context| (context.base_url.as_str(), context.active))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("https://api.tokenchange.io/", false),
+                ("https://testing.tokenchange.io/", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn logout_removes_the_context_from_the_index() {
+        let store = MemoryStore::default();
+        save_with(Some("https://api.tokenchange.io"), "tcg_prod", &store).expect("save production");
+        save_with(
+            Some("https://testing.tokenchange.io"),
+            "tcg_testing",
+            &store,
+        )
+        .expect("save testing");
+
+        delete_with(Some("https://testing.tokenchange.io"), &store).expect("delete testing");
+        let remaining: Vec<String> = contexts_with(&store)
+            .expect("contexts")
+            .into_iter()
+            .map(|context| context.base_url)
+            .collect();
+        assert_eq!(remaining, vec!["https://api.tokenchange.io/".to_owned()]);
     }
 
     #[test]

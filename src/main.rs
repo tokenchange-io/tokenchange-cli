@@ -25,5 +25,5 @@ async fn main() -> ExitCode {
 
 fn report(error: &tokenchange_cli::error::Error) -> ExitCode {
     eprintln!("error: {error}");
-    ExitCode::FAILURE
+    error.exit_code()
 }

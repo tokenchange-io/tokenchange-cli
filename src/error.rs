@@ -1,4 +1,5 @@
 use std::io;
+use std::process::ExitCode;
 
 use reqwest::StatusCode;
 
@@ -12,6 +13,9 @@ pub enum Error {
 
     #[error("login did not succeed; the saved login was not changed: {0}")]
     LoginFailed(Box<Error>),
+
+    #[error("operation cancelled")]
+    Cancelled,
 
     #[error("could not access the OS keychain: {0}")]
     Keychain(#[from] keyring::Error),
@@ -27,6 +31,38 @@ pub enum Error {
 
     #[error("{0}")]
     Api(Box<ApiError>),
+}
+
+impl Error {
+    /// Map an error to a stable process exit code for scripting.
+    ///
+    /// The codes are a committed part of the CLI contract:
+    ///
+    /// - `1` — a general failure that does not fit a more specific category.
+    /// - `2` — invalid usage or configuration, including a missing or empty token.
+    /// - `3` — a cancelled interactive confirmation.
+    /// - `4` — authentication or authorization was rejected by the server (401, 403).
+    /// - `5` — the requested resource was not found (404).
+    /// - `6` — the request was rate limited (429).
+    /// - `7` — a network or transport failure before a response was received.
+    /// - `8` — the server reported an error (5xx).
+    pub fn exit_code(&self) -> ExitCode {
+        let code = match self {
+            Self::Config(_) => 2,
+            Self::Cancelled => 3,
+            Self::LoginFailed(inner) => return inner.exit_code(),
+            Self::Transport(_) => 7,
+            Self::Api(error) => match error.status.as_u16() {
+                401 | 403 => 4,
+                404 => 5,
+                429 => 6,
+                500..=599 => 8,
+                _ => 1,
+            },
+            Self::Keychain(_) | Self::Update(_) | Self::Json(_) | Self::Output(_) => 1,
+        };
+        ExitCode::from(code)
+    }
 }
 
 #[derive(Debug)]
@@ -57,5 +93,59 @@ impl std::fmt::Display for ApiError {
             write!(formatter, "\nretry after: {retry_after} seconds")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api(status: u16) -> Error {
+        Error::Api(Box::new(ApiError {
+            status: StatusCode::from_u16(status).expect("valid status"),
+            error_type: None,
+            code: None,
+            message: "failure".into(),
+            resource_id: None,
+            request_id: None,
+            retry_after: None,
+        }))
+    }
+
+    #[test]
+    fn exit_codes_distinguish_failure_categories() {
+        assert_eq!(
+            format!("{:?}", Error::Config("x".into()).exit_code()),
+            format!("{:?}", ExitCode::from(2))
+        );
+        assert_eq!(
+            format!("{:?}", Error::Cancelled.exit_code()),
+            format!("{:?}", ExitCode::from(3))
+        );
+        assert_eq!(
+            format!("{:?}", api(401).exit_code()),
+            format!("{:?}", ExitCode::from(4))
+        );
+        assert_eq!(
+            format!("{:?}", api(404).exit_code()),
+            format!("{:?}", ExitCode::from(5))
+        );
+        assert_eq!(
+            format!("{:?}", api(429).exit_code()),
+            format!("{:?}", ExitCode::from(6))
+        );
+        assert_eq!(
+            format!("{:?}", api(503).exit_code()),
+            format!("{:?}", ExitCode::from(8))
+        );
+    }
+
+    #[test]
+    fn login_failures_use_the_underlying_category() {
+        let error = Error::LoginFailed(Box::new(api(401)));
+        assert_eq!(
+            format!("{:?}", error.exit_code()),
+            format!("{:?}", ExitCode::from(4))
+        );
     }
 }
