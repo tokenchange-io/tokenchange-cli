@@ -1,68 +1,59 @@
 # TokenChange CLI
 
-`tokenchange` is the open-source command-line tool for TokenChange. Authenticate securely, manage
-models, inference keys, usage, billing, and provider resources, and use JSON output in scripts.
+**The TokenChange platform, at your terminal.**
+
+[![CI](https://github.com/tokenchange-io/tokenchange-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/tokenchange-io/tokenchange-cli/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Explore models, manage inference keys, track usage and billing, and operate provider resources—all
+from one fast, native CLI. Secure by default and built for both humans and automation.
 
 ## Install
 
-Install from [crates.io](https://crates.io/crates/tokenchange-cli):
-
 ```sh
 cargo install tokenchange-cli
-tokenchange --version
 ```
 
-Prebuilt executables for Linux, macOS, and Windows are available from
-[GitHub Releases](https://github.com/tokenchange-io/tokenchange-cli/releases/latest). To build this
-repository instead, run `cargo install --path .` with Rust 1.100 or newer.
+Or download a prebuilt binary for Linux, macOS, or Windows from
+[GitHub Releases](https://github.com/tokenchange-io/tokenchange-cli/releases/latest).
 
-## Get started
+## Quick start
 
-Create an API token in the TokenChange dashboard under **Account** > **API tokens**, then log in:
+Create an API token in the TokenChange dashboard under **Account → API tokens**, then:
 
 ```sh
 tokenchange auth login
 tokenchange models list
+tokenchange billing balance
 ```
 
-Login prompts without echoing the token and saves it in your operating system's keychain. Use
-`tokenchange auth logout` to remove it. `TOKENCHANGE_API_TOKEN` or `--api-token` overrides the saved
-credential for a single invocation.
+Your token stays in the operating system keychain—never in a plaintext config file.
 
-For a staging server or another internal deployment, set `TOKENCHANGE_BASE_URL` or pass
-`--base-url`. Credentials are stored separately for each base URL.
+## Why TokenChange CLI?
+
+- **Secure by default.** OS keychain storage, no-echo login, and environment overrides.
+- **Automation-ready.** Predictable JSON, compact output, request IDs, and idempotent mutations.
+- **Cross-platform.** Native builds for Linux, macOS, and Windows.
+- **Easy to update.** Check for releases or self-update with `tokenchange update`.
 
 ```sh
-tokenchange --base-url https://staging-api.tokenchange.io auth login
-tokenchange --base-url https://staging-api.tokenchange.io billing balance
+tokenchange models list --compact | jq '.data[]'
+tokenchange update --check
 ```
 
-**See [docs/usage.md](docs/usage.md) for all commands, global options, authentication precedence,
-base-URL overrides, output controls, pagination, and mutation options.**
+## Documentation
 
-## Updates
+**[Read the complete CLI guide →](docs/usage.md)**
 
-```sh
-tokenchange update --check  # Check GitHub Releases without installing
-tokenchange update          # Download and install a newer release
-```
+All commands, global options, authentication precedence, configuration, scripting examples,
+pagination, and mutation behavior live there.
 
-Self-update requires write access to the running executable. Cargo-installed users can alternatively
-run `cargo install tokenchange-cli --force`.
+## Contributing
 
-## Development
-
-The repository pins Rust 1.100 in `rust-toolchain.toml`.
-
-```sh
-cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and [SECURITY.md](SECURITY.md) for
-private vulnerability reporting.
+Built in Rust. Contributions, bug reports, and ideas are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) to get started and [SECURITY.md](SECURITY.md) for responsible
+vulnerability disclosure.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Open source under the [MIT License](LICENSE).
