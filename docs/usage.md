@@ -261,9 +261,11 @@ capabilities reset or clear when omitted. Only the upstream bearer token is pres
 
 ## Output and scripting
 
-By default, resource responses and local command results are human-readable Unicode tables. Tables
-wrap nested values for interactive use. Commands with no response body, such as successful endpoint
-deletion, produce no output.
+By default, resource responses and local command results are concise and human-readable. Lists use
+intentional, resource-specific columns. Resource details and authentication results use labelled
+fields instead of tables. Descriptions and secondary metadata are omitted from normal output, and
+IDs, URLs, and secrets stay on a single line for easy copying. Use `--json` to access every response
+field. Commands with no response body, such as successful endpoint deletion, produce no output.
 
 For scripts, opt into JSON with `--json`. Pretty JSON is the default JSON format; add `--compact`
 for one-line JSON:

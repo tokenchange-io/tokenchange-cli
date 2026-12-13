@@ -59,7 +59,7 @@ fn auth_status_shows_overrides_without_contacting_a_server() {
 }
 
 #[tokio::test]
-async fn resource_responses_default_to_human_tables() {
+async fn resource_responses_default_to_human_fields() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/balance"))

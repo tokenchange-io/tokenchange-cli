@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+### Changed
+
+- Human-readable output now uses resource-specific list columns and labelled resource details,
+  omits secondary metadata, and keeps IDs, URLs, and secrets on a single line.
+
 ## [0.1.1] - 2026-12-14
 
 ### Added
