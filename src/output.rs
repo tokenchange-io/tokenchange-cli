@@ -1,11 +1,238 @@
-use std::collections::BTreeSet;
 use std::io::{self, Write};
 
 use comfy_table::{ContentArrangement, Table, presets::UTF8_FULL};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::error::Error;
+
+struct Column {
+    field: &'static str,
+    label: &'static str,
+}
+
+const MODEL_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Model ID",
+    },
+    Column {
+        field: "slug",
+        label: "Slug",
+    },
+    Column {
+        field: "parameters",
+        label: "Size",
+    },
+    Column {
+        field: "capabilities",
+        label: "Capabilities",
+    },
+];
+const ENDPOINT_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Endpoint ID",
+    },
+    Column {
+        field: "model_id",
+        label: "Model ID",
+    },
+    Column {
+        field: "quantization",
+        label: "Quantization",
+    },
+    Column {
+        field: "output_tokens_per_sec",
+        label: "Output Tok/s",
+    },
+    Column {
+        field: "input_per_million",
+        label: "Input $/M",
+    },
+    Column {
+        field: "output_per_million",
+        label: "Output $/M",
+    },
+    Column {
+        field: "availability",
+        label: "Availability",
+    },
+];
+const KEY_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Key ID",
+    },
+    Column {
+        field: "name",
+        label: "Name",
+    },
+    Column {
+        field: "scope",
+        label: "Scope",
+    },
+    Column {
+        field: "prefix",
+        label: "Prefix",
+    },
+    Column {
+        field: "expires_at",
+        label: "Expires",
+    },
+];
+const TRANSACTION_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Transaction ID",
+    },
+    Column {
+        field: "kind",
+        label: "Kind",
+    },
+    Column {
+        field: "amount_micro",
+        label: "Amount",
+    },
+    Column {
+        field: "balance_after_micro",
+        label: "Balance",
+    },
+    Column {
+        field: "created_at",
+        label: "Created",
+    },
+];
+const USAGE_COLUMNS: &[Column] = &[
+    Column {
+        field: "ts",
+        label: "Time",
+    },
+    Column {
+        field: "requests",
+        label: "Requests",
+    },
+    Column {
+        field: "tokens_in",
+        label: "Input Tokens",
+    },
+    Column {
+        field: "tokens_out",
+        label: "Output Tokens",
+    },
+    Column {
+        field: "tokens_cached",
+        label: "Cached Tokens",
+    },
+];
+const PROVIDER_ENDPOINT_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Endpoint ID",
+    },
+    Column {
+        field: "model_id",
+        label: "Model ID",
+    },
+    Column {
+        field: "quantization",
+        label: "Quantization",
+    },
+    Column {
+        field: "slots",
+        label: "Slots",
+    },
+    Column {
+        field: "availability",
+        label: "Availability",
+    },
+    Column {
+        field: "url",
+        label: "Upstream URL",
+    },
+];
+const VALIDATION_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "Validation ID",
+    },
+    Column {
+        field: "suite",
+        label: "Suite",
+    },
+    Column {
+        field: "kind",
+        label: "Kind",
+    },
+    Column {
+        field: "status",
+        label: "Status",
+    },
+    Column {
+        field: "finished_at",
+        label: "Finished",
+    },
+];
+const SCHEDULE_COLUMNS: &[Column] = &[
+    Column {
+        field: "suite",
+        label: "Suite",
+    },
+    Column {
+        field: "kind",
+        label: "Kind",
+    },
+    Column {
+        field: "last_finished_at",
+        label: "Last Finished",
+    },
+    Column {
+        field: "next_due_at",
+        label: "Next Due",
+    },
+];
+const EARNINGS_COLUMNS: &[Column] = &[
+    Column {
+        field: "endpoint_slug",
+        label: "Endpoint",
+    },
+    Column {
+        field: "requests",
+        label: "Requests",
+    },
+    Column {
+        field: "charged_micro",
+        label: "Charged",
+    },
+    Column {
+        field: "earned_micro",
+        label: "Earned",
+    },
+];
+const CONTEXT_COLUMNS: &[Column] = &[
+    Column {
+        field: "base_url",
+        label: "Base URL",
+    },
+    Column {
+        field: "active",
+        label: "Active",
+    },
+];
+const FALLBACK_COLUMNS: &[Column] = &[
+    Column {
+        field: "id",
+        label: "ID",
+    },
+    Column {
+        field: "name",
+        label: "Name",
+    },
+    Column {
+        field: "status",
+        label: "Status",
+    },
+];
 
 /// Write a JSON response to standard output.
 ///
@@ -25,108 +252,244 @@ pub fn print_json<T: Serialize>(value: &T, compact: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Write a human-readable representation of a response to standard output.
+/// Write a concise, resource-aware representation of a response to standard output.
 ///
 /// # Errors
 ///
 /// Returns an error when response conversion or writing to standard output fails.
 pub fn print_human<T: Serialize>(value: &T) -> Result<(), Error> {
     let value = serde_json::to_value(value)?;
-    let mut sections = Vec::new();
-    render_value(&value, None, &mut sections);
-
-    let stdout = io::stdout();
-    let mut output = stdout.lock();
-    if !sections.is_empty() {
-        output.write_all(sections.join("\n\n").as_bytes())?;
-        output.write_all(b"\n")?;
+    let output = human_output(&value);
+    if !output.is_empty() {
+        let stdout = io::stdout();
+        let mut writer = stdout.lock();
+        writer.write_all(output.as_bytes())?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
     }
-    output.flush()?;
     Ok(())
 }
 
-fn is_object_list(value: &Value) -> bool {
-    matches!(value, Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_object))
+fn human_output(value: &Value) -> String {
+    let mut sections = Vec::new();
+    render_value(value, None, &mut sections);
+    sections.join("\n\n")
 }
 
 fn render_value(value: &Value, heading: Option<&str>, sections: &mut Vec<String>) {
     match value {
-        Value::Object(object) => render_object(object, heading, sections),
+        Value::Object(object) if object.contains_key("key") && object.contains_key("secret") => {
+            sections.push(format!("Secret: {}", inline(&object["secret"])));
+            render_object(&object["key"], Some("Key"), sections);
+        }
+        Value::Object(_) => render_object(value, heading, sections),
         Value::Array(values) if is_object_list(value) => {
-            let table = record_table(values);
-            push_section(sections, heading, &table.to_string());
+            push_section(sections, heading, &records(values));
         }
         _ => push_section(sections, heading, &inline(value)),
     }
 }
 
-fn render_object(object: &Map<String, Value>, heading: Option<&str>, sections: &mut Vec<String>) {
-    let summary: Vec<_> = object
+fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String>) {
+    let Some(object) = value.as_object() else {
+        push_section(sections, heading, &inline(value));
+        return;
+    };
+
+    if let Some(heading) = heading {
+        sections.push(heading.to_owned());
+    }
+
+    let fields: Vec<String> = object
         .iter()
+        .filter(|(name, _)| include_detail_field(name))
         .filter(|(_, value)| !matches!(value, Value::Object(_) | Value::Array(_)))
+        .map(|(name, value)| {
+            let (label, rendered) = detail_field(name, value);
+            format!("{label}: {rendered}")
+        })
         .collect();
-    let array_summaries: Vec<_> = object
+    if !fields.is_empty() {
+        sections.push(fields.join("\n"));
+    }
+
+    let simple_arrays: Vec<String> = object
         .iter()
+        .filter(|(name, _)| include_detail_field(name))
         .filter(|(_, value)| {
             matches!(value, Value::Array(items) if items.iter().all(|item| !item.is_object()))
         })
+        .map(|(name, value)| format!("{}: {}", label(name), inline(value)))
         .collect();
-
-    if !summary.is_empty() || !array_summaries.is_empty() {
-        let mut table = table();
-        table.set_header(["Field", "Value"]);
-        for (name, value) in summary.into_iter().chain(array_summaries) {
-            table.add_row([label(name), inline(value)]);
-        }
-        push_section(sections, heading, &table.to_string());
-    } else if heading.is_some() {
-        push_section(sections, heading, "");
+    if !simple_arrays.is_empty() {
+        sections.push(simple_arrays.join("\n"));
     }
 
     for (name, value) in object {
-        match value {
-            Value::Object(nested) => {
-                let heading = label(name);
-                render_object(nested, Some(&heading), sections);
+        match name.as_str() {
+            "data" => {
+                if value.as_array().is_some_and(Vec::is_empty) {
+                    sections.push("No results.".into());
+                } else if let Some(values) = value.as_array() {
+                    push_section(sections, None, &records(values));
+                }
             }
-            Value::Array(items) if is_object_list(value) => {
-                let table = record_table(items);
-                let heading = label(name);
-                push_section(sections, Some(&heading), &table.to_string());
+            "next_cursor" => {
+                if let Some(cursor) = value.as_str() {
+                    sections.push(format!("Next cursor: {cursor}"));
+                }
             }
-            _ => {}
+            _ => match value {
+                Value::Object(_) if include_detail_field(name) => {
+                    render_object(value, Some(&label(name)), sections);
+                }
+                Value::Array(_) if include_detail_field(name) && is_object_list(value) => {
+                    if let Some(values) = value.as_array() {
+                        push_section(sections, Some(&label(name)), &records(values));
+                    }
+                }
+                _ => {}
+            },
         }
     }
 }
 
-fn record_table(values: &[Value]) -> Table {
-    let columns: BTreeSet<String> = values
-        .iter()
-        .filter_map(Value::as_object)
-        .flat_map(Map::keys)
-        .cloned()
-        .collect();
-    let mut table = table();
-    table.set_header(columns.iter().map(|name| label(name)));
-
-    for value in values {
-        if let Some(object) = value.as_object() {
-            table.add_row(
-                columns
-                    .iter()
-                    .map(|name| object.get(name).map_or_else(|| "-".into(), inline)),
-            );
-        }
+fn records(values: &[Value]) -> String {
+    if values.is_empty() {
+        return "No results.".into();
     }
-    table
-}
-
-fn table() -> Table {
+    let columns = values
+        .first()
+        .map_or(FALLBACK_COLUMNS, |value| columns_for(value));
     let mut table = Table::new();
     table
         .load_style(UTF8_FULL)
-        .set_content_arrangement(ContentArrangement::Dynamic);
-    table
+        .set_content_arrangement(ContentArrangement::Disabled)
+        .set_header(columns.iter().map(|column| column.label));
+
+    for value in values {
+        if let Some(object) = value.as_object() {
+            table.add_row(columns.iter().map(|column| {
+                object
+                    .get(column.field)
+                    .or_else(|| {
+                        matches!(column.field, "input_per_million" | "output_per_million")
+                            .then(|| &object["pricing"][column.field])
+                    })
+                    .map_or_else(|| "-".into(), |value| cell(column.field, value))
+            }));
+        }
+    }
+    table.to_string()
+}
+
+fn cell(field: &str, value: &Value) -> String {
+    if is_micro_field(field)
+        && let Some(micro) = value.as_i64()
+    {
+        return format_credits(micro);
+    }
+    inline(value)
+}
+
+fn detail_field(name: &str, value: &Value) -> (String, String) {
+    if is_micro_field(name)
+        && let Some(micro) = value.as_i64()
+    {
+        return (credit_label(name), format_credits(micro));
+    }
+    (label(name), inline(value))
+}
+
+fn is_micro_field(name: &str) -> bool {
+    name.ends_with("_micro")
+}
+
+/// Rename a microcredit field so the human label reflects whole credits.
+fn credit_label(name: &str) -> String {
+    label(name.strip_suffix("_micro").unwrap_or(name))
+}
+
+/// Render an integer count of microcredits as grouped whole credits.
+///
+/// One credit is one million microcredits. The exact integer stays available through `--json`.
+fn format_credits(micro: i64) -> String {
+    let negative = micro < 0;
+    let magnitude = micro.unsigned_abs();
+    let whole = magnitude / 1_000_000;
+    let fraction = magnitude % 1_000_000;
+
+    let mut grouped = String::new();
+    let digits = whole.to_string();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+
+    let mut rendered = String::new();
+    if negative {
+        rendered.push('-');
+    }
+    rendered.push_str(&grouped);
+    if fraction != 0 {
+        let fractional = format!("{fraction:06}");
+        rendered.push('.');
+        rendered.push_str(fractional.trim_end_matches('0'));
+    }
+    rendered
+}
+
+fn columns_for(value: &Value) -> &'static [Column] {
+    let Some(object) = value.as_object() else {
+        return FALLBACK_COLUMNS;
+    };
+    let has = |field: &str| object.contains_key(field);
+    if has("base_url") && has("active") {
+        CONTEXT_COLUMNS
+    } else if has("endpoint_slug") {
+        EARNINGS_COLUMNS
+    } else if has("key_prefix") {
+        KEY_COLUMNS
+    } else if has("balance_after_micro") {
+        TRANSACTION_COLUMNS
+    } else if has("next_due_at") {
+        SCHEDULE_COLUMNS
+    } else if has("suite") {
+        VALIDATION_COLUMNS
+    } else if has("ts") {
+        USAGE_COLUMNS
+    } else if has("model_id") && has("url") {
+        PROVIDER_ENDPOINT_COLUMNS
+    } else if has("model_id") {
+        ENDPOINT_COLUMNS
+    } else if has("slug") && has("capabilities") {
+        MODEL_COLUMNS
+    } else {
+        FALLBACK_COLUMNS
+    }
+}
+
+fn include_detail_field(name: &str) -> bool {
+    !matches!(
+        name,
+        "data"
+            | "next_cursor"
+            | "description"
+            | "weights_url"
+            | "metrics"
+            | "created_at"
+            | "updated_at"
+            | "validated_at"
+            | "reviewed_at"
+            | "requested_at"
+            | "decided_at"
+    )
+}
+
+fn is_object_list(value: &Value) -> bool {
+    matches!(value, Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_object))
 }
 
 fn push_section(sections: &mut Vec<String>, heading: Option<&str>, body: &str) {
@@ -180,46 +543,126 @@ mod tests {
 
     use super::*;
 
-    fn format_human(value: &Value) -> String {
-        let mut sections = Vec::new();
-        render_value(value, None, &mut sections);
-        sections.join("\n\n")
-    }
-
     #[test]
-    fn formats_identity_with_tables_and_nested_records() {
-        let output = format_human(&json!({
+    fn auth_status_uses_labels_instead_of_a_table() {
+        let output = human_output(&json!({
             "authenticated": true,
-            "base_url": "https://api.tokenchange.io/",
-            "identity": {
-                "user_id": "user-1",
-                "token_id": "token-1",
-                "scopes": ["models:read"]
-            }
+            "base_url": "https://api.tokenchange.io/"
         }));
-        assert!(output.contains("Authenticated"));
-        assert!(output.contains("Base URL"));
-        assert!(output.contains("Identity"));
-        assert!(output.contains("User ID"));
-        assert!(output.contains("Token ID"));
-        assert!(output.contains("models:read"));
-        assert!(output.contains("┌"));
+        assert_eq!(
+            output,
+            "Authenticated: true\nBase URL: https://api.tokenchange.io/"
+        );
+        assert!(!output.contains('┌'));
     }
 
     #[test]
-    fn formats_object_lists_as_record_tables() {
-        let output = format_human(&json!({
-            "data": [
-                {"user_id": "user-1", "token_id": "token-1"},
-                {"user_id": "user-2", "token_id": "token-2"}
-            ],
+    fn model_lists_keep_ids_copyable_and_omit_descriptions() {
+        let model_id = "model-id-that-must-remain-on-one-line-without-wrapping";
+        let output = human_output(&json!({
+            "data": [{
+                "id": model_id,
+                "slug": "publisher/model",
+                "name": "Presentation name omitted from compact lists",
+                "description": "A very long description that does not belong in a table",
+                "parameters": "70B",
+                "capabilities": ["tools", "vision"],
+                "weights_url": "https://example.com/not-needed",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z"
+            }],
             "next_cursor": null
         }));
-        assert!(output.contains("Data"));
-        assert!(output.contains("Token ID"));
-        assert!(output.contains("User ID"));
-        assert!(output.contains("user-1"));
-        assert!(output.contains("token-2"));
-        assert!(output.contains("Next Cursor"));
+        assert!(output.contains(model_id));
+        assert!(output.contains("Model ID"));
+        assert!(output.contains("70B"));
+        assert!(output.contains("tools, vision"));
+        assert!(!output.contains("description"));
+        assert!(!output.contains("weights"));
+        assert!(!output.contains("created_at"));
+    }
+
+    #[test]
+    fn model_details_do_not_use_a_table_or_print_secondary_metadata() {
+        let model_id = "model-id-that-must-remain-on-one-line-without-wrapping";
+        let output = human_output(&json!({
+            "id": model_id,
+            "slug": "publisher/model",
+            "description": "Only available in JSON",
+            "weights_url": "https://example.com/not-needed",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }));
+        assert!(output.contains(&format!("ID: {model_id}")));
+        assert!(output.contains("Slug: publisher/model"));
+        assert!(!output.contains("description"));
+        assert!(!output.contains("Only available"));
+        assert!(!output.contains('┌'));
+    }
+
+    #[test]
+    fn created_keys_print_the_secret_on_its_own_line() {
+        let output = human_output(&json!({
+            "key": {"id": "key-1", "name": "deploy", "prefix": "ask_test", "scope": "all"},
+            "secret": "ask_secret-value"
+        }));
+        assert!(output.starts_with("Secret: ask_secret-value\n\nKey\n"));
+        assert!(output.contains("ID: key-1"));
+        assert!(!output.contains('┌'));
+    }
+
+    #[test]
+    fn microcredits_render_as_grouped_whole_credits() {
+        assert_eq!(format_credits(0), "0");
+        assert_eq!(format_credits(1_000_000), "1");
+        assert_eq!(format_credits(4_425_214_715), "4,425.214715");
+        assert_eq!(format_credits(1_500_000), "1.5");
+        assert_eq!(format_credits(-2_000_000), "-2");
+        assert_eq!(format_credits(500_000), "0.5");
+    }
+
+    #[test]
+    fn balance_detail_shows_credits_and_hides_raw_micro() {
+        let output = human_output(&json!({
+            "balance_micro": 4_425_214_715_i64,
+            "currency": "CREDITS"
+        }));
+        assert!(output.contains("Balance: 4,425.214715"));
+        assert!(!output.contains("Balance Micro"));
+        assert!(!output.contains("4425214715"));
+    }
+
+    #[test]
+    fn transaction_amounts_render_as_credits() {
+        let output = human_output(&json!({
+            "data": [{
+                "id": "txn-1",
+                "kind": "spend",
+                "amount_micro": -1_500_000_i64,
+                "balance_after_micro": 2_000_000_i64,
+                "created_at": "2026-01-01T00:00:00Z"
+            }]
+        }));
+        assert!(output.contains("-1.5"));
+        assert!(output.contains('2'));
+        assert!(!output.contains("1500000"));
+        assert!(!output.contains("(micro)"));
+    }
+
+    #[test]
+    fn pricing_is_flattened_in_endpoint_lists() {
+        let output = human_output(&json!({
+            "data": [{
+                "id": "endpoint-1",
+                "model_id": "model-1",
+                "pricing": {"input_per_million": "0.5", "output_per_million": "2"},
+                "availability": "up"
+            }]
+        }));
+        assert!(output.contains("Input $/M"));
+        assert!(output.contains("0.5"));
+        assert!(output.contains("Output $/M"));
+        assert!(output.contains('2'));
+        assert!(!output.contains("pricing"));
     }
 }

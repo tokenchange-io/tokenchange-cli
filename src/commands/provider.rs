@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::Value;
 
-use super::segment;
+use super::{confirm, segment};
 use crate::cli::provider::{ProviderCommand, ProviderEndpointsCommand};
 use crate::client::{ApiClient, RequestOptions};
 use crate::error::Error;
@@ -74,7 +74,18 @@ async fn run_endpoint(
                 .await
         }
         ProviderEndpointsCommand::Delete(args) => {
-            endpoint_request(client, options, Method::DELETE, &args.endpoint_id, "").await
+            confirm::require(
+                &format!("Soft-retire endpoint {}?", args.endpoint.endpoint_id),
+                args.confirm.yes,
+            )?;
+            endpoint_request(
+                client,
+                options,
+                Method::DELETE,
+                &args.endpoint.endpoint_id,
+                "",
+            )
+            .await
         }
         ProviderEndpointsCommand::Pause(args) => {
             endpoint_request(

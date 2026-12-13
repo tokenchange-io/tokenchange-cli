@@ -59,12 +59,12 @@ fn auth_status_shows_overrides_without_contacting_a_server() {
 }
 
 #[tokio::test]
-async fn resource_responses_default_to_human_tables() {
+async fn resource_responses_default_to_human_fields() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/balance"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "balance_micro": 42,
+            "balance_micro": 4_425_214_715_i64,
             "currency": "CREDITS"
         })))
         .expect(1)
@@ -78,7 +78,7 @@ async fn resource_responses_default_to_human_tables() {
         .args(["billing", "balance"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("Balance Micro"));
+        .stdout(predicates::str::contains("Balance: 4,425.214715"));
 }
 
 #[tokio::test]
@@ -232,7 +232,7 @@ async fn key_commands_cover_reads_and_mutations() {
     invoke(&server, &["keys", "rotate", "key-1"]);
 
     expect_request(&server, "POST", "/v1/keys/key-1/revoke", &[], None).await;
-    invoke(&server, &["keys", "revoke", "key-1"]);
+    invoke(&server, &["keys", "revoke", "key-1", "--yes"]);
 }
 
 #[tokio::test]
@@ -518,10 +518,65 @@ async fn provider_lifecycle_commands_cover_all_routes() {
         .expect("binary should exist")
         .env("TOKENCHANGE_API_TOKEN", "tcg_test")
         .env("TOKENCHANGE_BASE_URL", server.uri())
-        .args(["provider", "endpoints", "delete", "endpoint-1"])
+        .args(["provider", "endpoints", "delete", "endpoint-1", "--yes"])
         .assert()
         .success()
         .stdout("");
+}
+
+#[test]
+fn destructive_commands_require_confirmation_without_a_tty() {
+    for args in [
+        vec!["keys", "revoke", "key-1"],
+        vec!["provider", "endpoints", "delete", "endpoint-1"],
+    ] {
+        assert_cmd::Command::cargo_bin("tokenchange")
+            .expect("binary should exist")
+            .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+            .env("TOKENCHANGE_BASE_URL", "https://api.tokenchange.io")
+            .args(args)
+            .assert()
+            .failure()
+            .code(3)
+            .stderr(predicates::str::contains("operation cancelled"));
+    }
+}
+
+#[test]
+fn completions_generate_a_script_for_the_shell() {
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .args(["completions", "bash"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("tokenchange"));
+}
+
+#[test]
+fn missing_resources_exit_with_a_distinct_code() {
+    let server = tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/v1/models/missing"))
+                .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                    "error": {"type": "not_found", "message": "No such model"}
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            server
+        });
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", server.uri())
+        .args(["models", "get", "missing"])
+        .assert()
+        .failure()
+        .code(5);
 }
 
 #[test]

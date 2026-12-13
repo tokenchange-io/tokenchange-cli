@@ -13,10 +13,9 @@ pub async fn run(
 ) -> Result<Option<Value>, Error> {
     match command {
         ModelsCommand::List(args) => {
-            let query = args
-                .capability
-                .as_ref()
-                .map_or_default(|capability| vec![("capability".into(), capability.clone())]);
+            let query = args.capability.map_or_default(|capability| {
+                vec![("capability".into(), capability.as_str().into())]
+            });
             client
                 .request(Method::GET, "/v1/models", &query, None, options)
                 .await
@@ -41,8 +40,8 @@ pub async fn run(
                 if let Some(order) = args.order {
                     query.push(("order".into(), order.as_str().into()));
                 }
-                if let Some(capability) = &args.capability {
-                    query.push(("capability".into(), capability.clone()));
+                if let Some(capability) = args.capability {
+                    query.push(("capability".into(), capability.as_str().into()));
                 }
                 if let Some(quantization) = &args.quantization {
                     query.push(("quantization".into(), quantization.clone()));

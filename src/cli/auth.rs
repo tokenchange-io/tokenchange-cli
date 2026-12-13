@@ -6,6 +6,8 @@ pub enum AuthCommand {
     Login,
     /// Show the effective base-URL context and whether credentials are available.
     Status,
+    /// List saved base-URL contexts and show which one is active.
+    Contexts,
     /// Switch to a previously saved login and make it active.
     Switch {
         /// Base URL of the saved login to activate.

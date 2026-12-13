@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::Value;
 
-use super::segment;
+use super::{confirm, segment};
 use crate::cli::keys::KeysCommand;
 use crate::client::{ApiClient, RequestOptions};
 use crate::error::Error;
@@ -63,6 +63,13 @@ pub async fn run(
             .await
         }
         KeysCommand::Revoke(args) => {
+            confirm::require(
+                &format!(
+                    "Permanently revoke inference key {}? This cannot be undone.",
+                    args.key.key_id
+                ),
+                args.confirm.yes,
+            )?;
             key_request(
                 client,
                 args.idempotency.options(options),

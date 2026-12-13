@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
-use super::{IdempotencyArgs, Page};
+use super::{ConfirmArgs, IdempotencyArgs, Page};
 
 #[derive(Debug, Subcommand)]
 pub enum KeysCommand {
@@ -14,7 +14,7 @@ pub enum KeysCommand {
     /// Rotate an inference key and show its new secret once.
     Rotate(KeyMutationArgs),
     /// Permanently revoke an inference key.
-    Revoke(KeyMutationArgs),
+    Revoke(RevokeKeyArgs),
 }
 
 #[derive(Debug, Args)]
@@ -31,6 +31,18 @@ pub struct KeyMutationArgs {
 
     #[command(flatten)]
     pub idempotency: IdempotencyArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct RevokeKeyArgs {
+    #[command(flatten)]
+    pub key: KeyArgs,
+
+    #[command(flatten)]
+    pub idempotency: IdempotencyArgs,
+
+    #[command(flatten)]
+    pub confirm: ConfirmArgs,
 }
 
 #[derive(Debug, Args)]
