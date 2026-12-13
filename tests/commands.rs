@@ -36,6 +36,36 @@ fn invoke(server: &MockServer, args: &[&str]) {
 }
 
 #[tokio::test]
+async fn failed_login_reports_identity_validation_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/me"))
+        .and(wiremock::matchers::bearer_token("tcg_invalid"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": {
+                "type": "authentication_error",
+                "code": "invalid_token",
+                "message": "Missing or invalid API token"
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_invalid")
+        .env("TOKENCHANGE_BASE_URL", server.uri())
+        .args(["auth", "login"])
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "login did not succeed; the saved login was not changed",
+        ));
+}
+
+#[tokio::test]
 async fn model_commands_cover_the_catalog_routes() {
     let server = MockServer::start().await;
 
@@ -453,7 +483,14 @@ fn invalid_credentials_and_mutation_combinations_fail_cleanly() {
     assert_cmd::Command::cargo_bin("tokenchange")
         .expect("binary should exist")
         .env_remove("TOKENCHANGE_API_TOKEN")
-        .args(["--api-token", "", "billing", "balance"])
+        .args([
+            "--api-token",
+            "",
+            "--base-url",
+            "https://api.tokenchange.io",
+            "billing",
+            "balance",
+        ])
         .assert()
         .failure()
         .stderr(predicates::str::contains("the API token cannot be empty"));
@@ -474,6 +511,7 @@ fn invalid_credentials_and_mutation_combinations_fail_cleanly() {
         assert_cmd::Command::cargo_bin("tokenchange")
             .expect("binary should exist")
             .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+            .env("TOKENCHANGE_BASE_URL", "https://api.tokenchange.io")
             .args(args)
             .assert()
             .failure()

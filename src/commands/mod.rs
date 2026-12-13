@@ -29,17 +29,25 @@ fn segment(value: &str) -> String {
 ///
 /// Returns configuration, keychain, update, transport, JSON, or server errors.
 pub async fn run(cli: Cli) -> Result<Option<Value>, Error> {
+    let options = cli.request_options();
     match &cli.command {
         Command::Auth { command } => {
-            return auth::run(command, &cli.base_url, cli.api_token.as_deref()).map(Some);
+            return auth::run(
+                command,
+                cli.base_url.as_deref(),
+                cli.api_token.as_deref(),
+                cli.timeout,
+                options,
+            )
+            .await
+            .map(Some);
         }
         Command::Update { check } => return update::run(*check).map(Some),
         _ => {}
     }
 
-    let api_token = credentials::resolve(cli.api_token.clone(), &cli.base_url)?;
-    let client = ApiClient::new(&cli.base_url, api_token, cli.timeout)?;
-    let options = cli.request_options();
+    let resolved = credentials::resolve(cli.api_token.clone(), cli.base_url.as_deref())?;
+    let client = ApiClient::new(&resolved.base_url, resolved.token, cli.timeout)?;
 
     match &cli.command {
         Command::Models { command } => models::run(&client, options, command).await,
