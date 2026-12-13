@@ -28,7 +28,7 @@ fn invoke(server: &MockServer, args: &[&str]) {
         .env("TOKENCHANGE_API_TOKEN", "tcg_test")
         .env("TOKENCHANGE_BASE_URL", server.uri())
         .env_remove("TOKENCHANGE_PROVIDER_BEARER_TOKEN")
-        .arg("--compact")
+        .args(["--json", "--compact"])
         .args(args)
         .assert()
         .success()
@@ -41,12 +41,44 @@ fn auth_status_shows_overrides_without_contacting_a_server() {
         .expect("binary should exist")
         .env("TOKENCHANGE_API_TOKEN", "tcg_test")
         .env("TOKENCHANGE_BASE_URL", "https://testing.tokenchange.io")
-        .args(["--compact", "auth", "status"])
+        .args(["auth", "status"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Base URL"));
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", "https://testing.tokenchange.io")
+        .args(["--json", "--compact", "auth", "status"])
         .assert()
         .success()
         .stdout(
             "{\"authenticated\":true,\"base_url\":\"https://testing.tokenchange.io/\",\"base_url_override\":true,\"credential_override\":true,\"credential_source\":\"override\"}\n",
         );
+}
+
+#[tokio::test]
+async fn resource_responses_default_to_human_tables() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/balance"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "balance_micro": 42,
+            "currency": "CREDITS"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", server.uri())
+        .args(["billing", "balance"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Balance Micro"));
 }
 
 #[tokio::test]

@@ -17,6 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Login verifies tokens with `GET /v1/me` before changing saved credentials and returns the
   associated user ID, API token ID, and scopes.
 
+### Changed
+
+- Successful command output now defaults to human-readable tables. Use `--json` for JSON and
+  `--json --compact` for one-line JSON scripting output.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

@@ -7,9 +7,14 @@ use tokenchange_cli::cli::Cli;
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let compact = cli.compact;
+    let json = cli.json;
 
     match tokenchange_cli::commands::run(cli).await {
-        Ok(Some(value)) => match tokenchange_cli::output::print_json(&value, compact) {
+        Ok(Some(value)) => match if json {
+            tokenchange_cli::output::print_json(&value, compact)
+        } else {
+            tokenchange_cli::output::print_human(&value)
+        } {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => report(&error),
         },
