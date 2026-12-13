@@ -449,14 +449,14 @@ async fn provider_lifecycle_commands_cover_all_routes() {
 }
 
 #[test]
-fn missing_credentials_and_invalid_mutation_combinations_fail_cleanly() {
+fn invalid_credentials_and_mutation_combinations_fail_cleanly() {
     assert_cmd::Command::cargo_bin("tokenchange")
         .expect("binary should exist")
         .env_remove("TOKENCHANGE_API_TOKEN")
-        .args(["billing", "balance"])
+        .args(["--api-token", "", "billing", "balance"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("TOKENCHANGE_API_TOKEN"));
+        .stderr(predicates::str::contains("the API token cannot be empty"));
 
     for args in [
         vec![

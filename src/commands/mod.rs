@@ -1,3 +1,4 @@
+mod auth;
 mod billing;
 mod keys;
 mod models;
@@ -10,6 +11,7 @@ use serde_json::Value;
 use crate::cli::{Cli, Command};
 use crate::client::ApiClient;
 use crate::error::Error;
+use crate::{credentials, update};
 
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -25,13 +27,17 @@ fn segment(value: &str) -> String {
 ///
 /// # Errors
 ///
-/// Returns configuration, transport, JSON, or server errors raised by the selected operation.
+/// Returns configuration, keychain, update, transport, JSON, or server errors.
 pub async fn run(cli: Cli) -> Result<Option<Value>, Error> {
-    let api_token = cli.api_token.clone().ok_or_else(|| {
-        Error::Config(
-            "an API token is required; set TOKENCHANGE_API_TOKEN or pass --api-token".into(),
-        )
-    })?;
+    match &cli.command {
+        Command::Auth { command } => {
+            return auth::run(command, &cli.base_url, cli.api_token.as_deref()).map(Some);
+        }
+        Command::Update { check } => return update::run(*check).map(Some),
+        _ => {}
+    }
+
+    let api_token = credentials::resolve(cli.api_token.clone(), &cli.base_url)?;
     let client = ApiClient::new(&cli.base_url, api_token, cli.timeout)?;
     let options = cli.request_options();
 
@@ -41,6 +47,9 @@ pub async fn run(cli: Cli) -> Result<Option<Value>, Error> {
         Command::Usage { command } => usage::run(&client, options, command).await,
         Command::Billing { command } => billing::run(&client, options, command).await,
         Command::Provider { command } => provider::run(&client, options, command).await,
+        Command::Auth { .. } | Command::Update { .. } => {
+            unreachable!("local commands returned before API client creation")
+        }
     }
 }
 

@@ -67,8 +67,7 @@ impl RangeArgs {
     #[must_use]
     pub fn query(&self) -> Vec<(String, String)> {
         self.range
-            .map(|range| vec![("range".into(), range.as_str().into())])
-            .unwrap_or_default()
+            .map_or_default(|range| vec![("range".into(), range.as_str().into())])
     }
 }
 

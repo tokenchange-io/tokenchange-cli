@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod billing;
 pub mod keys;
 pub mod models;
@@ -7,6 +8,7 @@ pub mod usage;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+pub use self::auth::AuthCommand;
 pub use self::billing::BillingCommand;
 pub use self::keys::KeysCommand;
 pub use self::models::ModelsCommand;
@@ -18,11 +20,11 @@ pub use self::usage::UsageCommand;
     name = "tokenchange",
     version,
     about = "Manage TokenChange from the command line",
-    long_about = "A command-line interface for the public TokenChange REST API.\n\
-                  Authenticate with a TokenChange API token (tcg_...), not an inference key."
+    long_about = "A command-line interface for TokenChange.\n\
+                  Authenticate with `tokenchange auth login` or TOKENCHANGE_API_TOKEN."
 )]
 pub struct Cli {
-    /// API token. Prefer `TOKENCHANGE_API_TOKEN` over this argument.
+    /// API token. Overrides the token stored by `tokenchange auth login`.
     #[arg(
         long,
         env = "TOKENCHANGE_API_TOKEN",
@@ -31,11 +33,11 @@ pub struct Cli {
     )]
     pub api_token: Option<String>,
 
-    /// Management API base URL.
+    /// Server base URL.
     #[arg(
         long,
         env = "TOKENCHANGE_BASE_URL",
-        default_value = "https://api.tokenchange.io",
+        default_value = crate::config::DEFAULT_BASE_URL,
         global = true
     )]
     pub base_url: String,
@@ -68,6 +70,17 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Log in or log out using the OS keychain.
+    Auth {
+        #[command(subcommand)]
+        command: AuthCommand,
+    },
+    /// Check for updates or self-update from GitHub Releases.
+    Update {
+        /// Check for a newer release without installing it.
+        #[arg(long)]
+        check: bool,
+    },
     /// Browse public models and their inference endpoints.
     Models {
         #[command(subcommand)]

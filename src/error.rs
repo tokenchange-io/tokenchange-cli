@@ -10,6 +10,12 @@ pub enum Error {
     #[error("request failed: {0}")]
     Transport(#[from] reqwest::Error),
 
+    #[error("could not access the OS keychain: {0}")]
+    Keychain(#[from] keyring::Error),
+
+    #[error("update failed: {0}")]
+    Update(#[from] self_update::Error),
+
     #[error("could not process JSON: {0}")]
     Json(#[from] serde_json::Error),
 

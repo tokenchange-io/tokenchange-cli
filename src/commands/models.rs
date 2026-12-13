@@ -16,8 +16,7 @@ pub async fn run(
             let query = args
                 .capability
                 .as_ref()
-                .map(|capability| vec![("capability".into(), capability.clone())])
-                .unwrap_or_default();
+                .map_or_default(|capability| vec![("capability".into(), capability.clone())]);
             client
                 .request(Method::GET, "/v1/models", &query, None, options)
                 .await

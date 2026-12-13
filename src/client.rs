@@ -3,6 +3,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::config::normalize_base_url;
 use crate::error::{ApiError, Error};
 
 const REQUEST_ID: &str = "x-request-id";
@@ -47,25 +48,7 @@ impl ApiClient {
             return Err(Error::Config("the API token cannot be empty".into()));
         }
 
-        let mut base_url = Url::parse(base_url)
-            .map_err(|error| Error::Config(format!("invalid base URL: {error}")))?;
-        if !matches!(base_url.scheme(), "http" | "https") {
-            return Err(Error::Config("the base URL must use http or https".into()));
-        }
-        if base_url.query().is_some() || base_url.fragment().is_some() {
-            return Err(Error::Config(
-                "the base URL cannot contain a query or fragment".into(),
-            ));
-        }
-        let base_path = format!("{}/", base_url.path().trim_end_matches('/'));
-        base_url.set_path(&base_path);
-        base_url
-            .set_username("")
-            .map_err(|()| Error::Config("the base URL cannot contain user information".into()))?;
-        base_url
-            .set_password(None)
-            .map_err(|()| Error::Config("the base URL cannot contain user information".into()))?;
-
+        let base_url = normalize_base_url(base_url)?;
         let http = reqwest::Client::builder()
             .user_agent(concat!("tokenchange-cli/", env!("CARGO_PKG_VERSION")))
             .timeout(std::time::Duration::from_secs(timeout_seconds))

@@ -20,8 +20,7 @@ pub async fn run(
         ProviderCommand::Earnings(args) => {
             let query = args
                 .days
-                .map(|days| vec![("days".into(), days.to_string())])
-                .unwrap_or_default();
+                .map_or_default(|days| vec![("days".into(), days.to_string())]);
             client
                 .request(Method::GET, "/v1/provider/earnings", &query, None, options)
                 .await

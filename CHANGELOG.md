@@ -10,5 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Initial `tokenchange` command with API-token authentication.
-- Commands for all public model, inference-key, usage, billing, and provider REST operations.
+- Secure `auth login` and `auth logout` commands backed by the OS keychain.
+- Per-base-URL credentials, with `--api-token` and `TOKENCHANGE_API_TOKEN` overrides.
+- `update --check` and self-updates from GitHub Releases.
+- Cross-platform release builds for Linux, macOS, and Windows.
+- Commands for model, inference-key, usage, billing, and provider operations.
 - JSON output, pagination options, request IDs, and idempotency-key support.

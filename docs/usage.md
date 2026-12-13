@@ -1,0 +1,255 @@
+# TokenChange CLI usage
+
+Run `tokenchange --help` for a command summary or `tokenchange <group> --help` for arguments,
+filters, and request fields.
+
+## Installation and updates
+
+Install the published crate (the executable is named `tokenchange`):
+
+```sh
+cargo install tokenchange-cli
+```
+
+Download a prebuilt archive for your platform from
+[GitHub Releases](https://github.com/tokenchange-io/tokenchange-cli/releases), extract it, and place
+`tokenchange` (or `tokenchange.exe`) on your `PATH`.
+
+Check for an update, or self-update to the latest compatible GitHub release:
+
+```sh
+tokenchange update --check
+tokenchange update
+```
+
+Update results are JSON with an `update_available`, `updated`, or `up_to_date` status. The updater
+selects the archive for the current operating system and architecture, verifies the release digest
+when GitHub provides one, and replaces the running executable. It does not elevate privileges, so
+the executable's directory must be writable. `GH_TOKEN` or `GITHUB_TOKEN` can be set when GitHub API
+rate limits are a problem or when releases are in a private repository.
+
+If installed through Cargo, `cargo install tokenchange-cli --force` is also supported and keeps the
+update managed by Cargo.
+
+## Authentication
+
+Create an API token in the TokenChange dashboard under **Account** > **API tokens**. Grant only the
+scopes your commands need. API tokens begin with `tcg_`; inference keys begin with `ask_` and cannot
+be used as API tokens.
+
+### Log in
+
+```sh
+tokenchange auth login
+```
+
+The command prompts for the token without echoing it and stores it in the OS keychain:
+
+- macOS Keychain
+- Windows Credential Manager
+- A Secret Service keyring on Linux and other supported Unix systems
+
+On Linux, a running Secret Service such as GNOME Keyring or KWallet is required. There is no
+plaintext-file fallback. Noninteractive login is possible through the environment:
+
+```sh
+TOKENCHANGE_API_TOKEN='tcg_...' tokenchange auth login
+```
+
+Avoid `tokenchange --api-token 'tcg_...' auth login` on shared systems because command arguments can
+be visible in shell history and process listings.
+
+### Credential precedence
+
+Authenticated commands resolve credentials in this order:
+
+1. `--api-token <TOKEN>`
+2. `TOKENCHANGE_API_TOKEN`
+3. The OS keychain entry for the selected base URL
+
+If none is available, the command explains how to log in. The token itself is never printed.
+
+### Log out
+
+```sh
+tokenchange auth logout
+```
+
+Logout deletes only the keychain entry for the selected base URL and reports whether an entry was
+removed. It cannot unset `TOKENCHANGE_API_TOKEN`; an environment or command-line override remains
+active after logout until you remove it yourself.
+
+## Base URL overrides
+
+The default base URL is `https://api.tokenchange.io`. Override it for staging, local development, or
+an internal deployment:
+
+```sh
+TOKENCHANGE_BASE_URL='https://staging-api.tokenchange.io' tokenchange models list
+tokenchange --base-url 'http://localhost:8080' billing balance
+```
+
+`--base-url` takes precedence over `TOKENCHANGE_BASE_URL`. HTTP and HTTPS URLs are supported; an
+optional base path is preserved. URLs containing user information, a query, or a fragment are
+rejected.
+
+Keychain credentials are scoped to the normalized base URL, including its path. Log in separately
+for each environment. This prevents a credential saved for one server from silently being sent to
+another.
+
+## Global options
+
+Global options can appear before or after subcommands:
+
+| Option | Environment variable | Description |
+| --- | --- | --- |
+| `--api-token <TOKEN>` | `TOKENCHANGE_API_TOKEN` | Override the keychain token |
+| `--base-url <URL>` | `TOKENCHANGE_BASE_URL` | Override `https://api.tokenchange.io` |
+| `--timeout <SECONDS>` | — | Request timeout, from 1 to 300 seconds (default: 35) |
+| `--request-id <ID>` | — | Send an `X-Request-Id` for support and log correlation |
+| `--compact` | — | Emit one-line JSON rather than pretty JSON |
+| `--version` | — | Print the CLI version |
+| `--help` | — | Print contextual help |
+
+## Local commands
+
+| Command | Description |
+| --- | --- |
+| `tokenchange auth login` | Prompt for and save an API token in the OS keychain |
+| `tokenchange auth logout` | Delete the keychain token for the selected base URL |
+| `tokenchange update --check` | Check GitHub Releases without installing |
+| `tokenchange update` | Download and install the latest available update |
+
+These commands run locally or use the release service and do not require an authenticated
+TokenChange client. `auth login` and `auth logout` use the selected base URL to choose a keychain
+entry.
+
+## Resource commands
+
+| Command | Operation |
+| --- | --- |
+| `tokenchange models list` | `GET /v1/models` |
+| `tokenchange models get <MODEL_ID>` | `GET /v1/models/{id}` |
+| `tokenchange models endpoints list <MODEL_ID>` | `GET /v1/models/{id}/endpoints` |
+| `tokenchange models endpoints get <ENDPOINT_ID>` | `GET /v1/endpoints/{id}` |
+| `tokenchange keys list` | `GET /v1/keys` |
+| `tokenchange keys get <KEY_ID>` | `GET /v1/keys/{id}` |
+| `tokenchange keys create` | `POST /v1/keys` |
+| `tokenchange keys rotate <KEY_ID>` | `POST /v1/keys/{id}/rotate` |
+| `tokenchange keys revoke <KEY_ID>` | `POST /v1/keys/{id}/revoke` |
+| `tokenchange usage summary` | `GET /v1/usage/summary` |
+| `tokenchange usage series` | `GET /v1/usage/series` |
+| `tokenchange billing balance` | `GET /v1/balance` |
+| `tokenchange billing transactions` | `GET /v1/transactions` |
+| `tokenchange provider account` | `GET /v1/provider` |
+| `tokenchange provider endpoints list` | `GET /v1/provider/endpoints` |
+| `tokenchange provider endpoints get <ENDPOINT_ID>` | `GET /v1/provider/endpoints/{id}` |
+| `tokenchange provider endpoints create` | `POST /v1/provider/endpoints` |
+| `tokenchange provider endpoints update <ENDPOINT_ID>` | `PUT /v1/provider/endpoints/{id}` |
+| `tokenchange provider endpoints delete <ENDPOINT_ID>` | `DELETE /v1/provider/endpoints/{id}` |
+| `tokenchange provider endpoints pause <ENDPOINT_ID>` | `POST /v1/provider/endpoints/{id}/pause` |
+| `tokenchange provider endpoints resume <ENDPOINT_ID>` | `POST /v1/provider/endpoints/{id}/resume` |
+| `tokenchange provider endpoints withdraw-price-change <ENDPOINT_ID>` | `POST /v1/provider/endpoints/{id}/price-change/withdraw` |
+| `tokenchange provider endpoints validations <ENDPOINT_ID>` | `GET /v1/provider/endpoints/{id}/validations` |
+| `tokenchange provider earnings` | `GET /v1/provider/earnings` |
+
+The unauthenticated `/healthz` and `/v1/openapi.json` infrastructure endpoints do not have dedicated
+commands.
+
+### Models
+
+Filter the catalog by capabilities, quantization, throughput, sorting, and pagination. For example:
+
+```sh
+tokenchange models list --capability tools
+tokenchange models endpoints list anthropic/claude-sonnet \
+  --sort throughput --order desc --min-output-tokens-per-sec 42.5
+```
+
+### Inference keys
+
+Create and manage inference keys:
+
+```sh
+tokenchange keys create --name 'deploy pipeline' --scope all
+tokenchange keys create --name 'endpoint key' --endpoint-id <ENDPOINT_ID>
+tokenchange keys rotate <KEY_ID>
+tokenchange keys revoke <KEY_ID>
+```
+
+When creating a key without `--scope`, supplying `--endpoint-id` selects the `endpoints` scope.
+Otherwise the key uses the `all` scope. The `all` scope cannot be combined with endpoint IDs, and the
+`endpoints` scope requires at least one endpoint ID. Key secrets are returned only by create and
+rotate; save them from the original successful response.
+
+### Usage and billing
+
+```sh
+tokenchange usage summary --range 24h
+tokenchange usage series --range 30d --granularity day
+tokenchange billing balance
+tokenchange billing transactions --limit 25 --kind spend
+```
+
+Use `tokenchange usage summary --help`, `series --help`, and `billing transactions --help` for the
+accepted ranges, intervals, filters, and formats.
+
+### Provider resources
+
+List the account, provider endpoints, validations, and earnings. Create and update commands expose
+upstream URL, model, pricing, slot, context, quantization, and capability fields:
+
+```sh
+TOKENCHANGE_PROVIDER_BEARER_TOKEN='upstream-secret' \
+  tokenchange provider endpoints create \
+  --model-id <MODEL_ID> \
+  --url 'https://provider.example.com/v1' \
+  --input-per-million '.5' \
+  --output-per-million '2.25' \
+  --cached-per-million '.1' \
+  --slots 8
+```
+
+Pass the upstream credential through `TOKENCHANGE_PROVIDER_BEARER_TOKEN` rather than putting it in
+shell history. Provider endpoint updates fully replace the editable configuration. Supply every
+required URL, pricing, and slot value. Optional model name, context window, quantization, and
+capabilities reset or clear when omitted. Only the upstream bearer token is preserved when omitted.
+
+## Output and scripting
+
+Resource responses and local command results are pretty-printed JSON on standard output. Use
+`--compact` for one-line JSON, and pipe to `jq` for selection:
+
+```sh
+tokenchange models list --compact | jq '.data[]'
+tokenchange update --check --compact | jq -r '.status'
+```
+
+Errors go to standard error and produce a nonzero exit status. Server error codes, request IDs, and
+`Retry-After` values are included when supplied. Commands with no response body, such as successful
+endpoint deletion, produce no output.
+
+List commands accept `--limit 1..100` and `--cursor <CURSOR>` where supported. Pass the returned
+`next_cursor` to retrieve the next page:
+
+```sh
+tokenchange keys list --limit 50
+tokenchange keys list --limit 50 --cursor '<NEXT_CURSOR>'
+```
+
+## Mutations, request IDs, and retries
+
+All `POST` mutations accept an optional idempotency key:
+
+```sh
+tokenchange keys create \
+  --name 'deploy pipeline' \
+  --idempotency-key 'deploy-pipeline-2026-12-13'
+```
+
+Reuse the same key only with identical input when retrying a mutation. Never reuse a key for a
+different request. Responses containing newly created inference-key secrets are not replayable by
+the gateway; save the secret from the original response.
+
+Set `--request-id <ID>` to correlate a command with gateway logs and support requests. The default
+request timeout is 35 seconds and can be changed with `--timeout <SECONDS>`.

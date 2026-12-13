@@ -2,8 +2,8 @@
 name = "tokenchange-cli"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
-description = "Command-line interface for the TokenChange REST API"
+rust-version = "1.100"
+description = "Command-line interface for TokenChange"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/tokenchange-io/tokenchange-cli"
@@ -17,8 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+keyring = "4.2"
 percent-encoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+rpassword = "7.5"
+self_update = { version = "1.4", default-features = false, features = ["archive-tar", "archive-zip", "checksums", "compression-tar-gz", "compression-zip-deflate", "github", "native-certs", "rustls", "ureq"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
