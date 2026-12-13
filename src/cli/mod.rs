@@ -33,14 +33,9 @@ pub struct Cli {
     )]
     pub api_token: Option<String>,
 
-    /// Server base URL.
-    #[arg(
-        long,
-        env = "TOKENCHANGE_BASE_URL",
-        default_value = crate::config::DEFAULT_BASE_URL,
-        global = true
-    )]
-    pub base_url: String,
+    /// Server base URL. Defaults to the environment from the last successful login.
+    #[arg(long, env = "TOKENCHANGE_BASE_URL", global = true)]
+    pub base_url: Option<String>,
 
     /// Request timeout in seconds.
     #[arg(long, default_value_t = 35, value_parser = clap::value_parser!(u64).range(1..=300), global = true)]
@@ -70,7 +65,7 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Log in or log out using the OS keychain.
+    /// Log in, switch base-URL contexts, or log out using the OS keychain.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,

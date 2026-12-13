@@ -43,7 +43,13 @@ be used as API tokens.
 tokenchange auth login
 ```
 
-The command prompts for the token without echoing it and stores it in the OS keychain:
+The command prompts for the token without echoing it, then verifies the login with `GET /v1/me`.
+Only after a successful identity response does it store the token and its normalized base URL in
+the OS keychain. A failed check reports that login did not succeed and leaves the saved login
+unchanged. Successful output includes the returned `user_id`, `token_id`, and `scopes`, never the
+token.
+
+The keychain backends are:
 
 - macOS Keychain
 - Windows Credential Manager
@@ -69,6 +75,20 @@ Authenticated commands resolve credentials in this order:
 
 If none is available, the command explains how to log in. The token itself is never printed.
 
+### Switch contexts
+
+Each successful login saves its base URL as the active context, so subsequent commands use the same
+environment without repeating `--base-url`. To return to another previously saved login:
+
+```sh
+tokenchange auth switch https://api.tokenchange.io
+tokenchange billing balance
+```
+
+Switching requires an existing keychain token for that base URL and does not change or reveal it.
+Use `tokenchange --base-url <URL> auth login` to create a login for a new context. Explicit base-URL
+overrides affect one invocation without changing the active context.
+
 ### Log out
 
 ```sh
@@ -76,8 +96,10 @@ tokenchange auth logout
 ```
 
 Logout deletes only the keychain entry for the selected base URL and reports whether an entry was
-removed. It cannot unset `TOKENCHANGE_API_TOKEN`; an environment or command-line override remains
-active after logout until you remove it yourself.
+removed. If that context is active, its saved active-URL entry is also cleared and later commands
+return to the production default. Other saved contexts are preserved. Logout cannot unset
+`TOKENCHANGE_API_TOKEN`; an environment or command-line override remains active after logout until
+you remove it yourself.
 
 ## Base URL overrides
 
@@ -89,13 +111,20 @@ TOKENCHANGE_BASE_URL='https://staging-api.tokenchange.io' tokenchange models lis
 tokenchange --base-url 'http://localhost:8080' billing balance
 ```
 
+Base URLs are selected in this order:
+
+1. `--base-url <URL>`
+2. `TOKENCHANGE_BASE_URL`
+3. The active context saved by the last successful `auth login` or `auth switch`
+4. The production default, `https://api.tokenchange.io`
+
 `--base-url` takes precedence over `TOKENCHANGE_BASE_URL`. HTTP and HTTPS URLs are supported; an
 optional base path is preserved. URLs containing user information, a query, or a fragment are
 rejected.
 
 Keychain credentials are scoped to the normalized base URL, including its path. Log in separately
-for each environment. This prevents a credential saved for one server from silently being sent to
-another.
+for each environment and use `auth switch` to change the active one. This prevents a credential
+saved for one server from silently being sent to another.
 
 ## Global options
 
@@ -104,7 +133,7 @@ Global options can appear before or after subcommands:
 | Option | Environment variable | Description |
 | --- | --- | --- |
 | `--api-token <TOKEN>` | `TOKENCHANGE_API_TOKEN` | Override the keychain token |
-| `--base-url <URL>` | `TOKENCHANGE_BASE_URL` | Override `https://api.tokenchange.io` |
+| `--base-url <URL>` | `TOKENCHANGE_BASE_URL` | Override the active context for one invocation |
 | `--timeout <SECONDS>` | — | Request timeout, from 1 to 300 seconds (default: 35) |
 | `--request-id <ID>` | — | Send an `X-Request-Id` for support and log correlation |
 | `--compact` | — | Emit one-line JSON rather than pretty JSON |
@@ -115,14 +144,15 @@ Global options can appear before or after subcommands:
 
 | Command | Description |
 | --- | --- |
-| `tokenchange auth login` | Prompt for and save an API token in the OS keychain |
+| `tokenchange auth login` | Verify identity and save an API token, then activate its base URL |
+| `tokenchange auth switch <BASE_URL>` | Activate a previously saved base-URL login |
 | `tokenchange auth logout` | Delete the keychain token for the selected base URL |
 | `tokenchange update --check` | Check GitHub Releases without installing |
 | `tokenchange update` | Download and install the latest available update |
 
-These commands run locally or use the release service and do not require an authenticated
-TokenChange client. `auth login` and `auth logout` use the selected base URL to choose a keychain
-entry.
+`auth switch` and `auth logout` manage local keychain entries. `auth login` additionally makes an
+authenticated identity request to verify the supplied token. `update` uses the release service. All
+auth commands use the selected base URL to choose a keychain entry.
 
 ## Resource commands
 

@@ -1,13 +1,19 @@
 use keyring::Entry;
 
-use crate::config::normalize_base_url;
+use crate::config::{DEFAULT_BASE_URL, normalize_base_url};
 use crate::error::Error;
 
 const KEYCHAIN_SERVICE: &str = "io.tokenchange.cli";
+const ACTIVE_BASE_URL_ACCOUNT: &str = "active-base-url";
+
+pub struct ResolvedCredentials {
+    pub base_url: String,
+    pub token: String,
+}
 
 trait CredentialStore {
     fn load(&self, account: &str) -> Result<Option<String>, Error>;
-    fn save(&self, account: &str, token: &str) -> Result<(), Error>;
+    fn save(&self, account: &str, value: &str) -> Result<(), Error>;
     fn delete(&self, account: &str) -> Result<bool, Error>;
 }
 
@@ -28,8 +34,8 @@ impl CredentialStore for KeychainStore {
         }
     }
 
-    fn save(&self, account: &str, token: &str) -> Result<(), Error> {
-        Self::entry(account)?.set_password(token)?;
+    fn save(&self, account: &str, value: &str) -> Result<(), Error> {
+        Self::entry(account)?.set_password(value)?;
         Ok(())
     }
 
@@ -42,32 +48,56 @@ impl CredentialStore for KeychainStore {
     }
 }
 
-/// Resolve an explicitly supplied token before consulting the OS keychain.
+/// Resolve the selected base URL and token, preferring explicit overrides.
 ///
 /// # Errors
 ///
 /// Returns an error for an invalid base URL, an unavailable keychain, or missing credentials.
-pub fn resolve(provided: Option<String>, base_url: &str) -> Result<String, Error> {
-    resolve_with(provided, base_url, &KeychainStore)
+pub fn resolve(
+    provided_token: Option<String>,
+    base_url: Option<&str>,
+) -> Result<ResolvedCredentials, Error> {
+    resolve_with(provided_token, base_url, &KeychainStore)
 }
 
-/// Save a token in the OS keychain and return its normalized base URL.
+/// Return the explicitly selected URL or the active URL saved by the last successful login.
+///
+/// # Errors
+///
+/// Returns an error for an invalid stored or supplied base URL, or a keychain failure.
+pub fn selected_base_url(base_url: Option<&str>) -> Result<String, Error> {
+    selected_base_url_with(base_url, &KeychainStore)
+}
+
+/// Save a token and its base URL in the OS keychain.
+///
+/// The URL becomes the active environment for subsequent commands without an override. Returns
+/// the normalized base URL.
 ///
 /// # Errors
 ///
 /// Returns an error for a blank token, an invalid base URL, or a keychain failure.
-pub fn save(base_url: &str, token: &str) -> Result<String, Error> {
+pub fn save(base_url: Option<&str>, token: &str) -> Result<String, Error> {
     save_with(base_url, token, &KeychainStore)
 }
 
-/// Delete a token from the OS keychain.
+/// Activate a previously saved login without changing its token.
 ///
-/// Returns the normalized base URL and whether a stored credential was deleted.
+/// # Errors
+///
+/// Returns an error for an invalid URL, a missing saved login, or a keychain failure.
+pub fn switch(base_url: &str) -> Result<String, Error> {
+    switch_with(base_url, &KeychainStore)
+}
+
+/// Delete a token from the OS keychain and clear its active base URL when selected.
+///
+/// Returns the normalized base URL and whether a stored token was deleted.
 ///
 /// # Errors
 ///
 /// Returns an error for an invalid base URL or a keychain failure.
-pub fn delete(base_url: &str) -> Result<(String, bool), Error> {
+pub fn delete(base_url: Option<&str>) -> Result<(String, bool), Error> {
     delete_with(base_url, &KeychainStore)
 }
 
@@ -75,36 +105,76 @@ fn account(base_url: &str) -> Result<String, Error> {
     normalize_base_url(base_url).map(|url| url.as_str().to_owned())
 }
 
-fn resolve_with<S: CredentialStore>(
-    provided: Option<String>,
-    base_url: &str,
+fn selected_base_url_with<S: CredentialStore>(
+    base_url: Option<&str>,
     store: &S,
 ) -> Result<String, Error> {
-    if let Some(token) = provided {
-        return Ok(token);
+    if let Some(base_url) = base_url {
+        return account(base_url);
     }
 
-    store.load(&account(base_url)?)?.ok_or_else(|| {
-        Error::Config(
-            "an API token is required; run `tokenchange auth login`, set TOKENCHANGE_API_TOKEN, or pass --api-token".into(),
-        )
-    })
+    match store.load(ACTIVE_BASE_URL_ACCOUNT)? {
+        Some(base_url) => account(&base_url),
+        None => account(DEFAULT_BASE_URL),
+    }
 }
 
-fn save_with<S: CredentialStore>(base_url: &str, token: &str, store: &S) -> Result<String, Error> {
+fn resolve_with<S: CredentialStore>(
+    provided_token: Option<String>,
+    base_url: Option<&str>,
+    store: &S,
+) -> Result<ResolvedCredentials, Error> {
+    let base_url = selected_base_url_with(base_url, store)?;
+    if let Some(token) = provided_token {
+        return Ok(ResolvedCredentials { base_url, token });
+    }
+
+    let token = store.load(&base_url)?.ok_or_else(|| {
+        Error::Config(format!(
+            "an API token is required for {base_url}; run `tokenchange auth login`, set TOKENCHANGE_API_TOKEN, or pass --api-token"
+        ))
+    })?;
+    Ok(ResolvedCredentials { base_url, token })
+}
+
+fn save_with<S: CredentialStore>(
+    base_url: Option<&str>,
+    token: &str,
+    store: &S,
+) -> Result<String, Error> {
     if token.trim().is_empty() {
         return Err(Error::Config("the API token cannot be empty".into()));
     }
 
-    let account = account(base_url)?;
-    store.save(&account, token)?;
-    Ok(account)
+    let base_url = selected_base_url_with(base_url, store)?;
+    store.save(&base_url, token)?;
+    store.save(ACTIVE_BASE_URL_ACCOUNT, &base_url)?;
+    Ok(base_url)
 }
 
-fn delete_with<S: CredentialStore>(base_url: &str, store: &S) -> Result<(String, bool), Error> {
-    let account = account(base_url)?;
-    let deleted = store.delete(&account)?;
-    Ok((account, deleted))
+fn switch_with<S: CredentialStore>(base_url: &str, store: &S) -> Result<String, Error> {
+    let base_url = account(base_url)?;
+    if store.load(&base_url)?.is_none() {
+        return Err(Error::Config(format!(
+            "no saved login exists for {base_url}; run `tokenchange --base-url {base_url} auth login` first"
+        )));
+    }
+
+    store.save(ACTIVE_BASE_URL_ACCOUNT, &base_url)?;
+    Ok(base_url)
+}
+
+fn delete_with<S: CredentialStore>(
+    base_url: Option<&str>,
+    store: &S,
+) -> Result<(String, bool), Error> {
+    let base_url = selected_base_url_with(base_url, store)?;
+    let delete_active = store.load(ACTIVE_BASE_URL_ACCOUNT)?.as_deref() == Some(base_url.as_str());
+    let deleted = store.delete(&base_url)?;
+    if delete_active {
+        store.delete(ACTIVE_BASE_URL_ACCOUNT)?;
+    }
+    Ok((base_url, deleted))
 }
 
 #[cfg(test)]
@@ -124,10 +194,10 @@ mod tests {
             Ok(self.values.borrow().get(account).cloned())
         }
 
-        fn save(&self, account: &str, token: &str) -> Result<(), Error> {
+        fn save(&self, account: &str, value: &str) -> Result<(), Error> {
             self.values
                 .borrow_mut()
-                .insert(account.to_owned(), token.to_owned());
+                .insert(account.to_owned(), value.to_owned());
             Ok(())
         }
 
@@ -139,52 +209,109 @@ mod tests {
     #[test]
     fn explicit_tokens_override_the_stored_token() {
         let store = MemoryStore::default();
-        save_with("https://api.tokenchange.io", "tcg_stored", &store).expect("save");
-        assert_eq!(
-            resolve_with(
-                Some("tcg_override".into()),
-                "https://api.tokenchange.io",
-                &store
-            )
-            .expect("token"),
-            "tcg_override"
-        );
+        save_with(Some("https://api.tokenchange.io"), "tcg_stored", &store).expect("save");
+        let resolved = resolve_with(
+            Some("tcg_override".into()),
+            Some("https://api.tokenchange.io"),
+            &store,
+        )
+        .expect("token");
+        assert_eq!(resolved.token, "tcg_override");
     }
 
     #[test]
     fn stored_tokens_are_scoped_to_the_normalized_base_url() {
         let store = MemoryStore::default();
-        save_with("https://testing.tokenchange.io/api", "tcg_staging", &store)
-            .expect("save staging");
-        save_with("https://api.tokenchange.io", "tcg_production", &store).expect("save production");
+        save_with(
+            Some("https://testing.tokenchange.io/api"),
+            "tcg_staging",
+            &store,
+        )
+        .expect("save staging");
+        save_with(Some("https://api.tokenchange.io"), "tcg_production", &store)
+            .expect("save production");
 
-        assert_eq!(
-            resolve_with(None, "https://testing.tokenchange.io/api/", &store).expect("token"),
-            "tcg_staging"
-        );
-        assert_eq!(
-            resolve_with(None, "https://api.tokenchange.io", &store).expect("token"),
-            "tcg_production"
-        );
+        let staging = resolve_with(None, Some("https://testing.tokenchange.io/api/"), &store)
+            .expect("staging token");
+        assert_eq!(staging.token, "tcg_staging");
+        let production = resolve_with(None, Some("https://api.tokenchange.io"), &store)
+            .expect("production token");
+        assert_eq!(production.token, "tcg_production");
     }
 
     #[test]
-    fn missing_credentials_include_login_guidance() {
-        let error = resolve_with(None, "https://api.tokenchange.io", &MemoryStore::default())
-            .expect_err("missing token");
+    fn login_saves_the_active_base_url_for_future_commands() {
+        let store = MemoryStore::default();
+        save_with(
+            Some("https://testing.tokenchange.io"),
+            "tcg_testing",
+            &store,
+        )
+        .expect("save testing");
+
+        let resolved = resolve_with(None, None, &store).expect("active credentials");
+        assert_eq!(resolved.base_url, "https://testing.tokenchange.io/");
+        assert_eq!(resolved.token, "tcg_testing");
+
+        let production = resolve_with(None, Some("https://api.tokenchange.io"), &store)
+            .err()
+            .expect("production token was not saved");
+        assert!(production.to_string().contains("api.tokenchange.io"));
+    }
+
+    #[test]
+    fn no_active_login_defaults_to_production() {
+        let error = resolve_with(None, None, &MemoryStore::default())
+            .err()
+            .expect("missing token");
+        assert!(error.to_string().contains(DEFAULT_BASE_URL));
         assert!(error.to_string().contains("tokenchange auth login"));
     }
 
     #[test]
-    fn logout_reports_whether_an_entry_existed() {
+    fn switching_activates_an_existing_login() {
         let store = MemoryStore::default();
-        save_with("https://api.tokenchange.io", "tcg_test", &store).expect("save");
+        save_with(
+            Some("https://testing.tokenchange.io"),
+            "tcg_testing",
+            &store,
+        )
+        .expect("save testing");
+        save_with(Some("https://api.tokenchange.io"), "tcg_production", &store)
+            .expect("save production");
+
         assert_eq!(
-            delete_with("https://api.tokenchange.io", &store).expect("delete"),
+            switch_with("https://testing.tokenchange.io", &store).expect("switch"),
+            "https://testing.tokenchange.io/"
+        );
+        let resolved = resolve_with(None, None, &store).expect("active credentials");
+        assert_eq!(resolved.base_url, "https://testing.tokenchange.io/");
+        assert_eq!(resolved.token, "tcg_testing");
+    }
+
+    #[test]
+    fn switching_rejects_an_unknown_login() {
+        let error = switch_with("https://testing.tokenchange.io", &MemoryStore::default())
+            .expect_err("unknown context must fail");
+        assert!(error.to_string().contains("no saved login exists"));
+    }
+
+    #[test]
+    fn logout_clears_the_matching_active_base_url() {
+        let store = MemoryStore::default();
+        save_with(Some("https://api.tokenchange.io"), "tcg_test", &store).expect("save");
+        assert_eq!(
+            delete_with(None, &store).expect("delete"),
             ("https://api.tokenchange.io/".into(), true)
         );
         assert_eq!(
-            delete_with("https://api.tokenchange.io", &store).expect("delete"),
+            store
+                .load(ACTIVE_BASE_URL_ACCOUNT)
+                .expect("read active base URL"),
+            None
+        );
+        assert_eq!(
+            delete_with(None, &store).expect("delete"),
             ("https://api.tokenchange.io/".into(), false)
         );
     }

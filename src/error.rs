@@ -10,6 +10,9 @@ pub enum Error {
     #[error("request failed: {0}")]
     Transport(#[from] reqwest::Error),
 
+    #[error("login did not succeed; the saved login was not changed: {0}")]
+    LoginFailed(Box<Error>),
+
     #[error("could not access the OS keychain: {0}")]
     Keychain(#[from] keyring::Error),
 

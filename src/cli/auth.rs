@@ -2,8 +2,13 @@ use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
-    /// Store an API token in the OS keychain for the selected base URL.
+    /// Verify an API token's identity and save its base-URL context.
     Login,
+    /// Switch to a previously saved login and make it active.
+    Switch {
+        /// Base URL of the saved login to activate.
+        base_url: String,
+    },
     /// Remove the API token stored for the selected base URL.
     Logout,
 }
