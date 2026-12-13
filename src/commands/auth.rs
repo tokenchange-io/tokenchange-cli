@@ -23,6 +23,7 @@ pub async fn run(
 ) -> Result<Value, Error> {
     match command {
         AuthCommand::Login => login(base_url, provided_token, timeout, options).await,
+        AuthCommand::Status => status(base_url, provided_token),
         AuthCommand::Switch { base_url } => switch(base_url),
         AuthCommand::Logout => logout(base_url, provided_token.is_some()),
     }
@@ -65,6 +66,24 @@ fn parse_identity(value: Option<Value>) -> Result<Identity, Error> {
 
 fn login_failed(error: Error) -> Error {
     Error::LoginFailed(Box::new(error))
+}
+
+fn status(base_url: Option<&str>, provided_token: Option<&str>) -> Result<Value, Error> {
+    let status = credentials::status(provided_token, base_url)?;
+    let source = if provided_token.is_some() {
+        "override"
+    } else if status.authenticated {
+        "keychain"
+    } else {
+        "none"
+    };
+    Ok(json!({
+        "authenticated": status.authenticated,
+        "base_url": status.base_url,
+        "base_url_override": base_url.is_some(),
+        "credential_override": provided_token.is_some(),
+        "credential_source": source
+    }))
 }
 
 fn switch(base_url: &str) -> Result<Value, Error> {

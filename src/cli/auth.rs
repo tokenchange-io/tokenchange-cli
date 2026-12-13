@@ -4,6 +4,8 @@ use clap::Subcommand;
 pub enum AuthCommand {
     /// Verify an API token's identity and save its base-URL context.
     Login,
+    /// Show the effective base-URL context and whether credentials are available.
+    Status,
     /// Switch to a previously saved login and make it active.
     Switch {
         /// Base URL of the saved login to activate.

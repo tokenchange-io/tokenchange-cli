@@ -45,8 +45,12 @@ pub struct Cli {
     #[arg(long, value_parser = valid_request_id, global = true)]
     pub request_id: Option<String>,
 
-    /// Emit compact JSON instead of pretty-printed JSON.
+    /// Emit JSON for scripting instead of human-readable output.
     #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Emit one-line JSON. Requires --json.
+    #[arg(long, requires = "json", global = true)]
     pub compact: bool,
 
     #[command(subcommand)]
@@ -65,7 +69,7 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Log in, switch base-URL contexts, or log out using the OS keychain.
+    /// Log in, inspect and switch base-URL contexts, or log out using the OS keychain.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,
@@ -199,6 +203,14 @@ mod tests {
     #[test]
     fn clap_command_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn compact_requires_json() {
+        assert!(Cli::try_parse_from(["tokenchange", "--compact", "models", "list"]).is_err());
+        assert!(
+            Cli::try_parse_from(["tokenchange", "--compact", "--json", "models", "list"]).is_ok()
+        );
     }
 
     #[test]

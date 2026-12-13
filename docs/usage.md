@@ -22,7 +22,7 @@ tokenchange update --check
 tokenchange update
 ```
 
-Update results are JSON with an `update_available`, `updated`, or `up_to_date` status. The updater
+Update results have an `update_available`, `updated`, or `up_to_date` status. The updater
 selects the archive for the current operating system and architecture, verifies the release digest
 when GitHub provides one, and replaces the running executable. It does not elevate privileges, so
 the executable's directory must be writable. `GH_TOKEN` or `GITHUB_TOKEN` can be set when GitHub API
@@ -89,6 +89,18 @@ Switching requires an existing keychain token for that base URL and does not cha
 Use `tokenchange --base-url <URL> auth login` to create a login for a new context. Explicit base-URL
 overrides affect one invocation without changing the active context.
 
+### Inspect the current context
+
+```sh
+tokenchange auth status
+```
+
+Status prints the effective base URL, whether non-empty credentials are available, their source,
+and whether command-line or environment overrides are active. It reads local state only and never
+prints the token. A stored or overridden credential is not validated until a server request runs.
+
+Use `tokenchange --json --compact auth status | jq -r '.base_url'` for scripting.
+
 ### Log out
 
 ```sh
@@ -136,7 +148,8 @@ Global options can appear before or after subcommands:
 | `--base-url <URL>` | `TOKENCHANGE_BASE_URL` | Override the active context for one invocation |
 | `--timeout <SECONDS>` | — | Request timeout, from 1 to 300 seconds (default: 35) |
 | `--request-id <ID>` | — | Send an `X-Request-Id` for support and log correlation |
-| `--compact` | — | Emit one-line JSON rather than pretty JSON |
+| `--json` | — | Emit JSON for scripting instead of human-readable tables |
+| `--compact` | — | Emit one-line JSON instead of pretty JSON; requires `--json` |
 | `--version` | — | Print the CLI version |
 | `--help` | — | Print contextual help |
 
@@ -145,14 +158,15 @@ Global options can appear before or after subcommands:
 | Command | Description |
 | --- | --- |
 | `tokenchange auth login` | Verify identity and save an API token, then activate its base URL |
+| `tokenchange auth status` | Show the effective context and credential availability |
 | `tokenchange auth switch <BASE_URL>` | Activate a previously saved base-URL login |
 | `tokenchange auth logout` | Delete the keychain token for the selected base URL |
 | `tokenchange update --check` | Check GitHub Releases without installing |
 | `tokenchange update` | Download and install the latest available update |
 
-`auth switch` and `auth logout` manage local keychain entries. `auth login` additionally makes an
-authenticated identity request to verify the supplied token. `update` uses the release service. All
-auth commands use the selected base URL to choose a keychain entry.
+`auth status`, `auth switch`, and `auth logout` manage or inspect local keychain entries. `auth
+login` additionally makes an authenticated identity request to verify the supplied token. `update`
+uses the release service. All auth commands use the selected base URL to choose a keychain entry.
 
 ## Resource commands
 
@@ -247,17 +261,22 @@ capabilities reset or clear when omitted. Only the upstream bearer token is pres
 
 ## Output and scripting
 
-Resource responses and local command results are pretty-printed JSON on standard output. Use
-`--compact` for one-line JSON, and pipe to `jq` for selection:
+By default, resource responses and local command results are human-readable Unicode tables. Tables
+wrap nested values for interactive use. Commands with no response body, such as successful endpoint
+deletion, produce no output.
+
+For scripts, opt into JSON with `--json`. Pretty JSON is the default JSON format; add `--compact`
+for one-line JSON:
 
 ```sh
-tokenchange models list --compact | jq '.data[]'
-tokenchange update --check --compact | jq -r '.status'
+tokenchange models list --json --compact | jq '.data[]'
+tokenchange update --check --json --compact | jq -r '.status'
+tokenchange auth status --json | jq '{authenticated, base_url}'
 ```
 
+`--compact` without `--json` is rejected so human-readable mode is never compressed accidentally.
 Errors go to standard error and produce a nonzero exit status. Server error codes, request IDs, and
-`Retry-After` values are included when supplied. Commands with no response body, such as successful
-endpoint deletion, produce no output.
+`Retry-After` values are included when supplied.
 
 List commands accept `--limit 1..100` and `--cursor <CURSOR>` where supported. Pass the returned
 `next_cursor` to retrieve the next page:
