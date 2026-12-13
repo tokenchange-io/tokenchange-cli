@@ -511,6 +511,7 @@ fn invalid_credentials_and_mutation_combinations_fail_cleanly() {
         assert_cmd::Command::cargo_bin("tokenchange")
             .expect("binary should exist")
             .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+            .env("TOKENCHANGE_BASE_URL", "https://api.tokenchange.io")
             .args(args)
             .assert()
             .failure()
