@@ -6,6 +6,22 @@ use serde_json::Value;
 
 use crate::error::Error;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputView {
+    #[default]
+    Auto,
+    Models,
+    Endpoints,
+    ProviderEndpoints,
+    Keys,
+    Transactions,
+    UsageSeries,
+    Validations,
+    Earnings,
+    Contexts,
+    EndpointDetail,
+}
+
 struct Column {
     field: &'static str,
     label: &'static str,
@@ -242,14 +258,21 @@ const FALLBACK_COLUMNS: &[Column] = &[
 pub fn print_json<T: Serialize>(value: &T, compact: bool) -> Result<(), Error> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
-    if compact {
-        serde_json::to_writer(&mut output, value)?;
+    let written = if compact {
+        serde_json::to_writer(&mut output, value)
     } else {
-        serde_json::to_writer_pretty(&mut output, value)?;
+        serde_json::to_writer_pretty(&mut output, value)
+    };
+    match written {
+        Ok(()) => {}
+        Err(error) if error.io_error_kind() == Some(io::ErrorKind::BrokenPipe) => return Ok(()),
+        Err(error) => return Err(error.into()),
     }
-    output.write_all(b"\n")?;
-    output.flush()?;
-    Ok(())
+    match output.write_all(b"\n").and_then(|()| output.flush()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Write a concise, resource-aware representation of a response to standard output.
@@ -258,39 +281,69 @@ pub fn print_json<T: Serialize>(value: &T, compact: bool) -> Result<(), Error> {
 ///
 /// Returns an error when response conversion or writing to standard output fails.
 pub fn print_human<T: Serialize>(value: &T) -> Result<(), Error> {
+    print_human_with_view(value, OutputView::Auto)
+}
+
+/// Write a human-readable representation using an explicit resource view.
+///
+/// # Errors
+///
+/// Returns an error when response conversion or writing to standard output fails.
+pub fn print_human_with_view<T: Serialize>(value: &T, view: OutputView) -> Result<(), Error> {
     let value = serde_json::to_value(value)?;
-    let output = human_output(&value);
+    let output = human_output_with_view(&value, view);
     if !output.is_empty() {
         let stdout = io::stdout();
         let mut writer = stdout.lock();
-        writer.write_all(output.as_bytes())?;
-        writer.write_all(b"\n")?;
-        writer.flush()?;
+        match writer
+            .write_all(output.as_bytes())
+            .and_then(|()| writer.write_all(b"\n"))
+            .and_then(|()| writer.flush())
+        {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
 
+#[cfg(test)]
 fn human_output(value: &Value) -> String {
+    human_output_with_view(value, OutputView::Auto)
+}
+
+fn human_output_with_view(value: &Value, view: OutputView) -> String {
     let mut sections = Vec::new();
-    render_value(value, None, &mut sections);
+    render_value(value, None, view, &mut sections);
     sections.join("\n\n")
 }
 
-fn render_value(value: &Value, heading: Option<&str>, sections: &mut Vec<String>) {
+fn render_value(
+    value: &Value,
+    heading: Option<&str>,
+    view: OutputView,
+    sections: &mut Vec<String>,
+) {
     match value {
         Value::Object(object) if object.contains_key("key") && object.contains_key("secret") => {
             sections.push(format!("Secret: {}", inline(&object["secret"])));
-            render_object(&object["key"], Some("Key"), sections);
+            render_object(&object["key"], Some("Key"), view, sections);
         }
-        Value::Object(_) => render_object(value, heading, sections),
+        Value::Object(_) => render_object(value, heading, view, sections),
         Value::Array(values) if is_object_list(value) => {
-            push_section(sections, heading, &records(values));
+            push_section(sections, heading, &records(values, view));
         }
         _ => push_section(sections, heading, &inline(value)),
     }
 }
 
-fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String>) {
+fn render_object(
+    value: &Value,
+    heading: Option<&str>,
+    view: OutputView,
+    sections: &mut Vec<String>,
+) {
     let Some(object) = value.as_object() else {
         push_section(sections, heading, &inline(value));
         return;
@@ -302,7 +355,7 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
 
     let fields: Vec<String> = object
         .iter()
-        .filter(|(name, _)| include_detail_field(name))
+        .filter(|(name, _)| include_detail_field(name, view))
         .filter(|(_, value)| !matches!(value, Value::Object(_) | Value::Array(_)))
         .map(|(name, value)| {
             let (label, rendered) = detail_field(name, value);
@@ -315,7 +368,7 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
 
     let simple_arrays: Vec<String> = object
         .iter()
-        .filter(|(name, _)| include_detail_field(name))
+        .filter(|(name, _)| include_detail_field(name, view))
         .filter(|(_, value)| {
             matches!(value, Value::Array(items) if items.iter().all(|item| !item.is_object()))
         })
@@ -331,7 +384,7 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
                 if value.as_array().is_some_and(Vec::is_empty) {
                     sections.push("No results.".into());
                 } else if let Some(values) = value.as_array() {
-                    push_section(sections, None, &records(values));
+                    push_section(sections, None, &records(values, view));
                 }
             }
             "next_cursor" => {
@@ -340,12 +393,16 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
                 }
             }
             _ => match value {
-                Value::Object(_) if include_detail_field(name) => {
-                    render_object(value, Some(&label(name)), sections);
+                Value::Object(_) if include_detail_field(name, view) => {
+                    render_object(value, Some(&label(name)), view, sections);
                 }
-                Value::Array(_) if include_detail_field(name) && is_object_list(value) => {
+                Value::Array(_) if include_detail_field(name, view) && is_object_list(value) => {
                     if let Some(values) = value.as_array() {
-                        push_section(sections, Some(&label(name)), &records(values));
+                        push_section(
+                            sections,
+                            Some(&label(name)),
+                            &records(values, OutputView::Auto),
+                        );
                     }
                 }
                 _ => {}
@@ -354,13 +411,13 @@ fn render_object(value: &Value, heading: Option<&str>, sections: &mut Vec<String
     }
 }
 
-fn records(values: &[Value]) -> String {
+fn records(values: &[Value], view: OutputView) -> String {
     if values.is_empty() {
         return "No results.".into();
     }
-    let columns = values
-        .first()
-        .map_or(FALLBACK_COLUMNS, |value| columns_for(value));
+    let columns = columns_for_view(view)
+        .or_else(|| values.first().map(columns_for))
+        .unwrap_or(FALLBACK_COLUMNS);
     let mut table = Table::new();
     table
         .load_style(UTF8_FULL)
@@ -370,17 +427,38 @@ fn records(values: &[Value]) -> String {
     for value in values {
         if let Some(object) = value.as_object() {
             table.add_row(columns.iter().map(|column| {
-                object
-                    .get(column.field)
-                    .or_else(|| {
-                        matches!(column.field, "input_per_million" | "output_per_million")
-                            .then(|| &object["pricing"][column.field])
-                    })
+                lookup_column(object, column.field)
                     .map_or_else(|| "-".into(), |value| cell(column.field, value))
             }));
         }
     }
     table.to_string()
+}
+
+fn lookup_column<'a>(object: &'a serde_json::Map<String, Value>, field: &str) -> Option<&'a Value> {
+    object.get(field).or_else(|| match field {
+        "prefix" => object.get("key_prefix"),
+        "input_per_million" | "output_per_million" => object
+            .get("pricing")
+            .and_then(Value::as_object)
+            .and_then(|pricing| pricing.get(field)),
+        _ => None,
+    })
+}
+
+fn columns_for_view(view: OutputView) -> Option<&'static [Column]> {
+    match view {
+        OutputView::Models => Some(MODEL_COLUMNS),
+        OutputView::Endpoints => Some(ENDPOINT_COLUMNS),
+        OutputView::ProviderEndpoints => Some(PROVIDER_ENDPOINT_COLUMNS),
+        OutputView::Keys => Some(KEY_COLUMNS),
+        OutputView::Transactions => Some(TRANSACTION_COLUMNS),
+        OutputView::UsageSeries => Some(USAGE_COLUMNS),
+        OutputView::Validations => Some(VALIDATION_COLUMNS),
+        OutputView::Earnings => Some(EARNINGS_COLUMNS),
+        OutputView::Contexts => Some(CONTEXT_COLUMNS),
+        OutputView::Auto | OutputView::EndpointDetail => None,
+    }
 }
 
 fn cell(field: &str, value: &Value) -> String {
@@ -402,7 +480,20 @@ fn detail_field(name: &str, value: &Value) -> (String, String) {
 }
 
 fn is_micro_field(name: &str) -> bool {
-    name.ends_with("_micro")
+    matches!(
+        name,
+        "balance_micro"
+            | "amount_micro"
+            | "balance_after_micro"
+            | "charged_micro"
+            | "earned_micro"
+            | "total_charged_micro"
+            | "total_earned_micro"
+            | "cost_micro"
+            | "spend_micro"
+            | "credit_micro"
+            | "credits_micro"
+    )
 }
 
 /// Rename a microcredit field so the human label reflects whole credits.
@@ -450,7 +541,7 @@ fn columns_for(value: &Value) -> &'static [Column] {
         CONTEXT_COLUMNS
     } else if has("endpoint_slug") {
         EARNINGS_COLUMNS
-    } else if has("key_prefix") {
+    } else if has("key_prefix") || (has("prefix") && has("scope")) {
         KEY_COLUMNS
     } else if has("balance_after_micro") {
         TRANSACTION_COLUMNS
@@ -471,14 +562,16 @@ fn columns_for(value: &Value) -> &'static [Column] {
     }
 }
 
-fn include_detail_field(name: &str) -> bool {
+fn include_detail_field(name: &str, view: OutputView) -> bool {
+    if matches!(name, "data" | "next_cursor" | "description" | "weights_url") {
+        return false;
+    }
+    if view == OutputView::EndpointDetail {
+        return !matches!(name, "created_at" | "updated_at");
+    }
     !matches!(
         name,
-        "data"
-            | "next_cursor"
-            | "description"
-            | "weights_url"
-            | "metrics"
+        "metrics"
             | "created_at"
             | "updated_at"
             | "validated_at"
@@ -664,5 +757,43 @@ mod tests {
         assert!(output.contains("Output $/M"));
         assert!(output.contains('2'));
         assert!(!output.contains("pricing"));
+    }
+
+    #[test]
+    fn key_lists_render_prefix_for_both_prefix_and_key_prefix_fields() {
+        for field in ["prefix", "key_prefix"] {
+            let output = human_output_with_view(
+                &json!({
+                    "data": [{
+                        "id": "key-1",
+                        "name": "deploy",
+                        "scope": "all",
+                        field: "ask_abc123",
+                        "expires_at": null
+                    }]
+                }),
+                OutputView::Keys,
+            );
+            assert!(output.contains("Key ID"), "missing Key ID for {field}");
+            assert!(output.contains("ask_abc123"), "missing prefix for {field}");
+        }
+    }
+
+    #[test]
+    fn endpoint_detail_preserves_validation_and_price_change_fields() {
+        let output = human_output_with_view(
+            &json!({
+                "id": "endpoint-1",
+                "validated_at": "2026-12-14T00:00:00Z",
+                "requested_at": "2026-12-13T00:00:00Z",
+                "metrics": {"ttft_ms": 120},
+                "latency_micro": 500_000
+            }),
+            OutputView::EndpointDetail,
+        );
+        assert!(output.contains("Validated At: 2026-12-14T00:00:00Z"));
+        assert!(output.contains("Requested At: 2026-12-13T00:00:00Z"));
+        assert!(output.contains("Ttft Ms: 120"));
+        assert!(output.contains("Latency Micro: 500000"));
     }
 }

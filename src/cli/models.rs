@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand, ValueEnum};
 
-use super::{Capability, Page};
+use super::{Capability, Page, valid_non_empty, valid_resource_id};
 
 #[derive(Debug, Subcommand)]
 pub enum ModelsCommand {
@@ -33,14 +33,15 @@ pub struct ListModelsArgs {
 #[derive(Debug, Args)]
 pub struct ResourceArgs {
     /// Resource UUID.
-    #[arg(value_name = "ID")]
+    #[arg(value_name = "ID", value_parser = valid_resource_id)]
     pub id: String,
 }
 
+#[allow(clippy::doc_markdown)]
 #[derive(Debug, Args)]
 pub struct ModelEndpointsArgs {
     /// Model UUID.
-    #[arg(value_name = "MODEL_ID")]
+    #[arg(value_name = "MODEL_ID", value_parser = valid_resource_id)]
     pub model_id: String,
 
     #[command(flatten)]
@@ -54,12 +55,12 @@ pub struct ModelEndpointsArgs {
     #[arg(long, value_enum)]
     pub order: Option<SortOrder>,
 
-    /// Filter by endpoint capability, such as tools or `structured_output`.
+    /// Filter by endpoint capability, such as tools or structured_output.
     #[arg(long, value_enum)]
     pub capability: Option<Capability>,
 
     /// Filter by an exact quantization label.
-    #[arg(long)]
+    #[arg(long, value_parser = valid_non_empty)]
     pub quantization: Option<String>,
 
     /// Require output throughput greater than this tokens-per-second value.

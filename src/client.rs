@@ -1,4 +1,7 @@
+use std::fmt;
+
 use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::redirect::Policy;
 use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,12 +11,24 @@ use crate::error::{ApiError, Error};
 
 const REQUEST_ID: &str = "x-request-id";
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RAW_ERROR_BYTES: usize = 512;
 
 #[derive(Clone)]
 pub struct ApiClient {
     http: reqwest::Client,
     base_url: Url,
     token: String,
+}
+
+impl fmt::Debug for ApiClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ApiClient")
+            .field("base_url", &self.base_url)
+            .field("token", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -41,17 +56,16 @@ impl ApiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error when the token is blank, the URL is invalid, or the HTTP client cannot
-    /// be constructed.
+    /// Returns an error when the token is blank or invalid, the URL is invalid, or the HTTP
+    /// client cannot be constructed.
     pub fn new(base_url: &str, token: String, timeout_seconds: u64) -> Result<Self, Error> {
-        if token.trim().is_empty() {
-            return Err(Error::Config("the API token cannot be empty".into()));
-        }
+        validate_token(&token)?;
 
         let base_url = normalize_base_url(base_url)?;
         let http = reqwest::Client::builder()
             .user_agent(concat!("tokenchange-cli/", env!("CARGO_PKG_VERSION")))
             .timeout(std::time::Duration::from_secs(timeout_seconds))
+            .redirect(Policy::none())
             .build()?;
 
         Ok(Self {
@@ -96,10 +110,10 @@ impl ApiClient {
             request = request.json(&body);
         }
 
-        let response = request.send().await?;
+        let mut response = request.send().await?;
         let status = response.status();
         let headers = response.headers().clone();
-        let bytes = response.bytes().await?;
+        let bytes = read_bounded_body(&mut response).await?;
 
         if status.is_success() {
             if bytes.is_empty() || status == StatusCode::NO_CONTENT {
@@ -114,6 +128,31 @@ impl ApiClient {
     }
 }
 
+pub(crate) fn validate_token(token: &str) -> Result<(), Error> {
+    if token.trim().is_empty() {
+        return Err(Error::Config("the API token cannot be empty".into()));
+    }
+    if token.trim() != token || token.chars().any(char::is_control) {
+        return Err(Error::Config(
+            "the API token cannot contain surrounding whitespace or control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn read_bounded_body(response: &mut reqwest::Response) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(Error::Config(format!(
+                "response body exceeded the {MAX_RESPONSE_BYTES}-byte limit"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 fn api_error(status: StatusCode, headers: &HeaderMap, bytes: &[u8]) -> ApiError {
     let envelope = serde_json::from_slice::<ErrorEnvelope>(bytes).ok();
     let message = envelope
@@ -126,7 +165,7 @@ fn api_error(status: StatusCode, headers: &HeaderMap, bytes: &[u8]) -> ApiError 
                     .unwrap_or("request failed")
                     .to_owned()
             } else {
-                String::from_utf8_lossy(bytes).into_owned()
+                truncate_raw_error(bytes)
             }
         });
 
@@ -147,6 +186,18 @@ fn api_error(status: StatusCode, headers: &HeaderMap, bytes: &[u8]) -> ApiError 
     }
 }
 
+fn truncate_raw_error(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    if text.len() <= MAX_RAW_ERROR_BYTES {
+        return text.into_owned();
+    }
+    let mut end = MAX_RAW_ERROR_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}... (truncated)", &text[..end])
+}
+
 fn header(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
@@ -159,18 +210,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_empty_tokens() {
+    fn rejects_empty_and_malformed_tokens() {
         let error = ApiClient::new("https://api.tokenchange.io", " ".into(), 35)
-            .err()
-            .expect("empty token should fail");
+            .expect_err("empty token should fail");
         assert!(error.to_string().contains("cannot be empty"));
+
+        let newline = ApiClient::new("https://api.tokenchange.io", "tcg_test\n".into(), 35)
+            .expect_err("token with newline should fail");
+        assert!(newline.to_string().contains("control characters"));
+    }
+
+    #[test]
+    fn debug_redacts_api_token() {
+        let client = ApiClient::new("https://api.tokenchange.io", "tcg_secret_value".into(), 35)
+            .expect("valid client");
+        let rendered = format!("{client:?}");
+        assert!(!rendered.contains("tcg_secret_value"));
+        assert!(rendered.contains("[REDACTED]"));
     }
 
     #[test]
     fn rejects_unsupported_base_url_schemes() {
-        let error = ApiClient::new("file:///tmp", "tcg_test".into(), 35)
-            .err()
-            .expect("file URL should fail");
+        let error =
+            ApiClient::new("file:///tmp", "tcg_test".into(), 35).expect_err("file URL should fail");
         assert!(error.to_string().contains("http or https"));
+    }
+
+    #[test]
+    fn truncates_large_raw_error_bodies() {
+        let body = "x".repeat(MAX_RAW_ERROR_BYTES + 100);
+        let truncated = truncate_raw_error(body.as_bytes());
+        assert!(truncated.ends_with("... (truncated)"));
+        assert!(truncated.len() < body.len());
     }
 }

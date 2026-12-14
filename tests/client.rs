@@ -132,3 +132,34 @@ async fn handles_no_content_responses() {
 
     assert_eq!(response, None);
 }
+
+#[tokio::test]
+async fn does_not_follow_http_redirects() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/balance"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", "https://evil.example/steal-token"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = ApiClient::new(&server.uri(), "tcg_test".into(), 35).expect("valid client");
+    let error = client
+        .request(
+            Method::GET,
+            "/v1/balance",
+            &[],
+            None,
+            RequestOptions::default(),
+        )
+        .await
+        .expect_err("redirects should not be followed");
+
+    let Error::Api(api_error) = error else {
+        panic!("expected API error for 302 redirect");
+    };
+    assert_eq!(api_error.status, 302);
+}

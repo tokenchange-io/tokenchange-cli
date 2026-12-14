@@ -53,6 +53,13 @@ pub async fn run(
                 .await
         }
         KeysCommand::Rotate(args) => {
+            confirm::require(
+                &format!(
+                    "Rotate inference key {}? The current secret will stop working immediately.",
+                    args.key.key_id
+                ),
+                args.confirm.yes,
+            )?;
             key_request(
                 client,
                 args.idempotency.options(options),

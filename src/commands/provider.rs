@@ -50,7 +50,6 @@ async fn run_endpoint(
             endpoint_request(client, options, Method::GET, &args.endpoint_id, "").await
         }
         ProviderEndpointsCommand::Create(args) => {
-            validate_capabilities(args.options.capability.len())?;
             client
                 .request(
                     Method::POST,
@@ -62,13 +61,13 @@ async fn run_endpoint(
                 .await
         }
         ProviderEndpointsCommand::Update(args) => {
-            validate_capabilities(args.options.capability.len())?;
+            let bearer_token = args.resolve_bearer_token().map_err(Error::Config)?;
             client
                 .request(
                     Method::PUT,
                     &format!("/v1/provider/endpoints/{}", segment(&args.endpoint_id)),
                     &[],
-                    Some(serde_json::to_value(args.body())?),
+                    Some(serde_json::to_value(args.body(bearer_token.as_deref()))?),
                     options,
                 )
                 .await
@@ -150,14 +149,4 @@ async fn endpoint_request(
             options,
         )
         .await
-}
-
-fn validate_capabilities(count: usize) -> Result<(), Error> {
-    if count > 32 {
-        Err(Error::Config(
-            "an endpoint cannot have more than 32 capabilities".into(),
-        ))
-    } else {
-        Ok(())
-    }
 }

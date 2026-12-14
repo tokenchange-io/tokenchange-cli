@@ -14,6 +14,11 @@ pub enum Error {
     #[error("login did not succeed; the saved login was not changed: {0}")]
     LoginFailed(Box<Error>),
 
+    #[error(
+        "logout could not revoke the launcher inference key; local credentials were not changed: {0}"
+    )]
+    LogoutFailed(Box<Error>),
+
     #[error("operation cancelled")]
     Cancelled,
 
@@ -28,6 +33,13 @@ pub enum Error {
 
     #[error("could not write output: {0}")]
     Output(#[from] io::Error),
+
+    #[error("could not launch `{program}`: {source}")]
+    Launch {
+        program: String,
+        #[source]
+        source: io::Error,
+    },
 
     #[error("{0}")]
     Api(Box<ApiError>),
@@ -50,7 +62,7 @@ impl Error {
         let code = match self {
             Self::Config(_) => 2,
             Self::Cancelled => 3,
-            Self::LoginFailed(inner) => return inner.exit_code(),
+            Self::LoginFailed(inner) | Self::LogoutFailed(inner) => return inner.exit_code(),
             Self::Transport(_) => 7,
             Self::Api(error) => match error.status.as_u16() {
                 401 | 403 => 4,
@@ -59,7 +71,11 @@ impl Error {
                 500..=599 => 8,
                 _ => 1,
             },
-            Self::Keychain(_) | Self::Update(_) | Self::Json(_) | Self::Output(_) => 1,
+            Self::Keychain(_)
+            | Self::Update(_)
+            | Self::Json(_)
+            | Self::Output(_)
+            | Self::Launch { .. } => 1,
         };
         ExitCode::from(code)
     }
@@ -81,6 +97,8 @@ impl std::fmt::Display for ApiError {
         write!(formatter, "API returned {}", self.status)?;
         if let Some(code) = &self.code {
             write!(formatter, " ({code})")?;
+        } else if let Some(error_type) = &self.error_type {
+            write!(formatter, " ({error_type})")?;
         }
         write!(formatter, ": {}", self.message)?;
         if let Some(resource_id) = &self.resource_id {
@@ -90,7 +108,12 @@ impl std::fmt::Display for ApiError {
             write!(formatter, "\nrequest id: {request_id}")?;
         }
         if let Some(retry_after) = &self.retry_after {
-            write!(formatter, "\nretry after: {retry_after} seconds")?;
+            let trimmed = retry_after.trim();
+            if !trimmed.is_empty() && trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+                write!(formatter, "\nretry after: {trimmed} seconds")?;
+            } else {
+                write!(formatter, "\nretry after: {trimmed}")?;
+            }
         }
         Ok(())
     }
@@ -141,11 +164,43 @@ mod tests {
     }
 
     #[test]
-    fn login_failures_use_the_underlying_category() {
-        let error = Error::LoginFailed(Box::new(api(401)));
-        assert_eq!(
-            format!("{:?}", error.exit_code()),
-            format!("{:?}", ExitCode::from(4))
-        );
+    fn login_and_logout_failures_use_the_underlying_category() {
+        for error in [
+            Error::LoginFailed(Box::new(api(401))),
+            Error::LogoutFailed(Box::new(api(401))),
+        ] {
+            assert_eq!(
+                format!("{:?}", error.exit_code()),
+                format!("{:?}", ExitCode::from(4))
+            );
+        }
+    }
+
+    #[test]
+    fn retry_after_handles_both_seconds_and_http_dates() {
+        let seconds = ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            error_type: Some("rate_limit_error".into()),
+            code: None,
+            message: "slow down".into(),
+            resource_id: None,
+            request_id: None,
+            retry_after: Some("17".into()),
+        };
+        assert!(seconds.to_string().contains("(rate_limit_error)"));
+        assert!(seconds.to_string().contains("retry after: 17 seconds"));
+
+        let date = ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            error_type: None,
+            code: None,
+            message: "slow down".into(),
+            resource_id: None,
+            request_id: None,
+            retry_after: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
+        };
+        let rendered = date.to_string();
+        assert!(rendered.contains("retry after: Wed, 21 Oct 2026 07:28:00 GMT"));
+        assert!(!rendered.contains("GMT seconds"));
     }
 }

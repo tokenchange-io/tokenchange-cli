@@ -7,6 +7,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- `launch` runs Claude Code, Codex, OpenCode, or Aider with session-only TokenChange configuration,
+  cross-platform child-process handling, Ctrl-C supervision, Windows `.cmd`/`.bat` shim resolution,
+  and exit-code propagation. Launch uses an inference key rather than the management API token,
+  discovers all models available through `/v1/models`, and exposes them in each agent's
+  model-switching interface. A per-context inference key is reused from the OS keychain, or
+  provisioned as `tokenchange-launcher-key` after checking the management token's `keys:write`
+  scope. Explicit `ask_` keys remain optional overrides. Logout revokes the CLI-provisioned
+  launcher key before deleting local credentials, without revoking the management token. Known
+  production and staging management contexts select their corresponding inference endpoints
+  together; custom contexts require explicit inference URLs rather than silently using production.
+- `auth logout --force` clears local credentials even when remote launcher-key revocation fails.
+- `provider endpoints update --bearer-token-from-env` explicitly reads a new upstream bearer token
+  from `TOKENCHANGE_PROVIDER_BEARER_TOKEN` instead of implicitly overwriting the existing token from
+  an ambient environment variable.
+
+### Changed
+
+- `keys rotate` now prompts for confirmation and accepts `--yes`, matching `keys revoke` and
+  `provider endpoints delete`.
+- Plaintext `http://` base URLs are restricted to loopback hosts (`localhost`, `127.0.0.1`, `::1`),
+  and HTTP redirects are disabled for API requests.
+- `update` and `update --check` now both emit `current_version`, `latest_version`, and `status`, and
+  honor `--timeout`.
+- `completions` now rejects `--json` instead of printing raw shell scripts when `--json` is passed.
+
+### Fixed
+
+- Fixed `keys list` human output not displaying key prefixes, preserved validation and price-change
+  fields on endpoint detail views, and ignored `BrokenPipe` when piping output.
+- Validated resource IDs, RFC3339 `--expires-at` timestamps, exact decimal pricing bounds, and
+  tokens against whitespace/control characters; redacted secrets in `Debug` output; and wrote the
+  interactive `auth login` prompt to `stderr` so `--json auth login` emits valid JSON on `stdout`.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

@@ -1,8 +1,12 @@
+use std::fmt;
+
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use url::Url;
 
-use super::{Capability, ConfirmArgs, IdempotencyArgs, Page};
+use super::{Capability, ConfirmArgs, IdempotencyArgs, Page, valid_resource_id};
+
+pub const PROVIDER_BEARER_TOKEN_ENV: &str = "TOKENCHANGE_PROVIDER_BEARER_TOKEN";
 
 #[derive(Debug, Subcommand)]
 pub enum ProviderCommand {
@@ -42,7 +46,7 @@ pub enum ProviderEndpointsCommand {
 #[derive(Debug, Args)]
 pub struct EndpointArgs {
     /// Endpoint UUID.
-    #[arg(value_name = "ENDPOINT_ID")]
+    #[arg(value_name = "ENDPOINT_ID", value_parser = valid_resource_id)]
     pub endpoint_id: String,
 }
 
@@ -77,7 +81,7 @@ pub struct ListProviderEndpointsArgs {
     pub page: Page,
 
     /// Filter endpoints by model UUID.
-    #[arg(long)]
+    #[arg(long, value_parser = valid_resource_id)]
     pub model_id: Option<String>,
 }
 
@@ -92,16 +96,17 @@ impl ListProviderEndpointsArgs {
     }
 }
 
+#[allow(clippy::doc_markdown)]
 #[derive(Debug, Args)]
 pub struct ValidationsArgs {
     /// Endpoint UUID.
-    #[arg(value_name = "ENDPOINT_ID")]
+    #[arg(value_name = "ENDPOINT_ID", value_parser = valid_resource_id)]
     pub endpoint_id: String,
 
     #[command(flatten)]
     pub page: Page,
 
-    /// Filter by validation suite, such as protocol or `tool_eval`.
+    /// Filter by validation suite, such as protocol or tool_eval.
     #[arg(long, value_parser = valid_suite)]
     pub suite: Option<String>,
 }
@@ -117,20 +122,21 @@ impl ValidationsArgs {
     }
 }
 
-#[derive(Debug, Args)]
+#[allow(clippy::doc_markdown)]
+#[derive(Args)]
 pub struct CreateEndpointArgs {
     /// Catalog model UUID.
-    #[arg(long)]
+    #[arg(long, value_parser = valid_resource_id)]
     pub model_id: String,
 
     /// Public HTTPS base URL for the upstream model endpoint.
     #[arg(long, value_parser = valid_https_url)]
     pub url: String,
 
-    /// Upstream bearer token. Prefer `TOKENCHANGE_PROVIDER_BEARER_TOKEN`.
+    /// Upstream bearer token. Prefer TOKENCHANGE_PROVIDER_BEARER_TOKEN.
     #[arg(
         long,
-        env = "TOKENCHANGE_PROVIDER_BEARER_TOKEN",
+        env = PROVIDER_BEARER_TOKEN_ENV,
         hide_env_values = true,
         value_parser = valid_bearer_token
     )]
@@ -150,10 +156,26 @@ pub struct CreateEndpointArgs {
     pub idempotency: IdempotencyArgs,
 }
 
-#[derive(Debug, Args)]
+impl fmt::Debug for CreateEndpointArgs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CreateEndpointArgs")
+            .field("model_id", &self.model_id)
+            .field("url", &self.url)
+            .field("bearer_token", &"[REDACTED]")
+            .field("pricing", &self.pricing)
+            .field("slots", &self.slots)
+            .field("options", &self.options)
+            .field("idempotency", &self.idempotency)
+            .finish()
+    }
+}
+
+#[allow(clippy::doc_markdown)]
+#[derive(Args)]
 pub struct UpdateEndpointArgs {
     /// Endpoint UUID.
-    #[arg(value_name = "ENDPOINT_ID")]
+    #[arg(value_name = "ENDPOINT_ID", value_parser = valid_resource_id)]
     pub endpoint_id: String,
 
     /// Public HTTPS base URL for the upstream model endpoint.
@@ -161,13 +183,12 @@ pub struct UpdateEndpointArgs {
     pub url: String,
 
     /// New upstream bearer token. Omit to preserve the current token.
-    #[arg(
-        long,
-        env = "TOKENCHANGE_PROVIDER_BEARER_TOKEN",
-        hide_env_values = true,
-        value_parser = valid_bearer_token
-    )]
+    #[arg(long, value_parser = valid_bearer_token, conflicts_with = "bearer_token_from_env")]
     pub bearer_token: Option<String>,
+
+    /// Read the new upstream bearer token from TOKENCHANGE_PROVIDER_BEARER_TOKEN.
+    #[arg(long)]
+    pub bearer_token_from_env: bool,
 
     #[command(flatten)]
     pub pricing: PricingArgs,
@@ -178,6 +199,24 @@ pub struct UpdateEndpointArgs {
 
     #[command(flatten)]
     pub options: EndpointOptionsArgs,
+}
+
+impl fmt::Debug for UpdateEndpointArgs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UpdateEndpointArgs")
+            .field("endpoint_id", &self.endpoint_id)
+            .field("url", &self.url)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("bearer_token_from_env", &self.bearer_token_from_env)
+            .field("pricing", &self.pricing)
+            .field("slots", &self.slots)
+            .field("options", &self.options)
+            .finish()
+    }
 }
 
 #[derive(Debug, Args)]
@@ -233,10 +272,10 @@ impl CreateEndpointArgs {
 
 impl UpdateEndpointArgs {
     #[must_use]
-    pub fn body(&self) -> UpdateEndpointBody<'_> {
+    pub fn body<'a>(&'a self, resolved_bearer_token: Option<&'a str>) -> UpdateEndpointBody<'a> {
         UpdateEndpointBody {
             url: &self.url,
-            bearer_token: self.bearer_token.as_deref(),
+            bearer_token: resolved_bearer_token,
             upstream_model_name: self.options.upstream_model_name.as_deref(),
             pricing: self.pricing.body(),
             slots: self.slots,
@@ -244,6 +283,25 @@ impl UpdateEndpointArgs {
             quantization: self.options.quantization.as_deref(),
             capabilities: self.options.capability_names(),
         }
+    }
+
+    /// Resolve an explicit bearer token from `--bearer-token` or `--bearer-token-from-env`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `--bearer-token-from-env` is set but the environment variable is
+    /// missing or invalid.
+    pub fn resolve_bearer_token(&self) -> Result<Option<String>, String> {
+        if let Some(token) = &self.bearer_token {
+            return Ok(Some(token.clone()));
+        }
+        if self.bearer_token_from_env {
+            let value = std::env::var(PROVIDER_BEARER_TOKEN_ENV).map_err(|_| {
+                format!("--bearer-token-from-env requires {PROVIDER_BEARER_TOKEN_ENV} to be set")
+            })?;
+            return valid_bearer_token(&value).map(Some);
+        }
+        Ok(None)
     }
 }
 
@@ -259,10 +317,14 @@ impl PricingArgs {
 
 impl EndpointOptionsArgs {
     fn capability_names(&self) -> Vec<&'static str> {
-        self.capability
-            .iter()
-            .map(|capability| capability.as_str())
-            .collect()
+        let mut names = Vec::with_capacity(self.capability.len());
+        for capability in &self.capability {
+            let name = capability.as_str();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
     }
 }
 
@@ -337,7 +399,9 @@ fn valid_bearer_token(value: &str) -> Result<String, String> {
 }
 
 fn valid_upstream_model_name(value: &str) -> Result<String, String> {
-    if value.len() > 256 {
+    if value.trim().is_empty() {
+        Err("cannot be empty".into())
+    } else if value.len() > 256 {
         Err("cannot exceed 256 bytes".into())
     } else {
         Ok(value.to_owned())
@@ -345,7 +409,9 @@ fn valid_upstream_model_name(value: &str) -> Result<String, String> {
 }
 
 fn valid_quantization(value: &str) -> Result<String, String> {
-    if value.len() > 64 {
+    if value.trim().is_empty() {
+        Err("cannot be empty".into())
+    } else if value.len() > 64 {
         Err("cannot exceed 64 bytes".into())
     } else {
         Ok(value.to_owned())
@@ -368,10 +434,16 @@ fn valid_price(value: &str) -> Result<String, String> {
     if value.len() > 32 {
         return Err("cannot exceed 32 bytes".into());
     }
-    let number = value
-        .parse::<f64>()
-        .map_err(|_| "must be an unsigned decimal number".to_owned())?;
-    if !number.is_finite() || number > 10000.0 {
+    let whole_trimmed = whole.trim_start_matches('0');
+    let whole_value = if whole_trimmed.is_empty() {
+        0_u64
+    } else {
+        whole_trimmed
+            .parse::<u64>()
+            .map_err(|_| "must be between 0 and 10000".to_owned())?
+    };
+    let has_nonzero_fraction = fractional.is_some_and(|part| part.bytes().any(|byte| byte != b'0'));
+    if whole_value > 10_000 || (whole_value == 10_000 && has_nonzero_fraction) {
         return Err("must be between 0 and 10000".into());
     }
     Ok(value.to_owned())
@@ -396,10 +468,20 @@ mod tests {
 
     #[test]
     fn prices_match_the_gateway_format() {
-        for price in ["0", ".5", "5.", "2.25", "10000"] {
+        for price in ["0", ".5", "5.", "2.25", "10000", "10000.000"] {
             assert!(valid_price(price).is_ok(), "{price} should be accepted");
         }
-        for price in ["", ".", "-1", "+1", "1e3", "NaN", "10000.1", "1.2.3"] {
+        for price in [
+            "",
+            ".",
+            "-1",
+            "+1",
+            "1e3",
+            "NaN",
+            "10000.1",
+            "10000.0000000000000001",
+            "1.2.3",
+        ] {
             assert!(valid_price(price).is_err(), "{price} should be rejected");
         }
     }
@@ -417,5 +499,16 @@ mod tests {
         assert!(valid_suite("tool_eval-2").is_ok());
         assert!(valid_suite("Protocol").is_err());
         assert!(valid_suite("tool eval").is_err());
+    }
+
+    #[test]
+    fn deduplicates_capabilities() {
+        let options = EndpointOptionsArgs {
+            upstream_model_name: None,
+            context_window: None,
+            quantization: None,
+            capability: vec![Capability::Tools, Capability::Vision, Capability::Tools],
+        };
+        assert_eq!(options.capability_names(), vec!["tools", "vision"]);
     }
 }
