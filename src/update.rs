@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use self_update::{ReleaseAsset, VersionStatus};
 use serde_json::{Value, json};
 
@@ -10,7 +12,7 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// # Errors
 ///
 /// Returns release lookup, download, verification, or executable replacement errors.
-pub fn run(check_only: bool) -> Result<Value, Error> {
+pub fn run(check_only: bool, timeout_seconds: u64) -> Result<Value, Error> {
     let updater = self_update::backends::github::Update::configure()
         .repo_owner("tokenchange-io")
         .repo_name("tokenchange-cli")
@@ -18,6 +20,7 @@ pub fn run(check_only: bool) -> Result<Value, Error> {
         .current_version(CURRENT_VERSION)
         .asset_matcher(select_release_asset)
         .auth_token_from_env()
+        .timeout(Duration::from_secs(timeout_seconds))
         .show_download_progress(false)
         .show_output(false)
         .no_confirm(true)
@@ -25,11 +28,18 @@ pub fn run(check_only: bool) -> Result<Value, Error> {
         .build()?;
 
     if check_only {
-        if let Some(release) = updater.is_update_available()? {
+        if let Some(release) = updater.get_latest_release()?.into_vec().into_iter().next() {
+            let latest_version = release.version();
+            let status = if self_update::version::bump_is_greater(CURRENT_VERSION, latest_version)?
+            {
+                "update_available"
+            } else {
+                "up_to_date"
+            };
             Ok(json!({
                 "current_version": CURRENT_VERSION,
-                "latest_version": release.version(),
-                "status": "update_available"
+                "latest_version": latest_version,
+                "status": status
             }))
         } else {
             Ok(json!({
@@ -63,7 +73,7 @@ fn update_result(status: &VersionStatus) -> Value {
     };
     json!({
         "current_version": CURRENT_VERSION,
-        "version": status.version(),
+        "latest_version": status.version(),
         "status": state
     })
 }
@@ -95,10 +105,10 @@ mod tests {
     #[test]
     fn reports_updated_and_up_to_date_versions() {
         assert_eq!(
-            update_result(&VersionStatus::Updated("0.2.0".into())),
+            update_result(&VersionStatus::Updated("0.3.0".into())),
             json!({
                 "current_version": CURRENT_VERSION,
-                "version": "0.2.0",
+                "latest_version": "0.3.0",
                 "status": "updated"
             })
         );
@@ -106,7 +116,7 @@ mod tests {
             update_result(&VersionStatus::UpToDate(CURRENT_VERSION.into())),
             json!({
                 "current_version": CURRENT_VERSION,
-                "version": CURRENT_VERSION,
+                "latest_version": CURRENT_VERSION,
                 "status": "up_to_date"
             })
         );

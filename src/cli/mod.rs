@@ -1,9 +1,12 @@
 pub mod auth;
 pub mod billing;
 pub mod keys;
+pub mod launch;
 pub mod models;
 pub mod provider;
 pub mod usage;
+
+use std::fmt;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
@@ -12,11 +15,12 @@ use serde::Serialize;
 pub use self::auth::AuthCommand;
 pub use self::billing::BillingCommand;
 pub use self::keys::KeysCommand;
+pub use self::launch::LaunchArgs;
 pub use self::models::ModelsCommand;
 pub use self::provider::ProviderCommand;
 pub use self::usage::UsageCommand;
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "tokenchange",
     version,
@@ -58,6 +62,21 @@ pub struct Cli {
     pub command: Command,
 }
 
+impl fmt::Debug for Cli {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Cli")
+            .field("api_token", &self.api_token.as_ref().map(|_| "[REDACTED]"))
+            .field("base_url", &self.base_url)
+            .field("timeout", &self.timeout)
+            .field("request_id", &self.request_id)
+            .field("json", &self.json)
+            .field("compact", &self.compact)
+            .field("command", &self.command)
+            .finish()
+    }
+}
+
 impl Cli {
     #[must_use]
     pub fn request_options(&self) -> crate::client::RequestOptions<'_> {
@@ -68,6 +87,7 @@ impl Cli {
     }
 }
 
+#[allow(clippy::doc_markdown)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Log in, inspect and switch base-URL contexts, or log out using the OS keychain.
@@ -81,6 +101,8 @@ pub enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Launch a coding agent on TokenChange for this process only.
+    Launch(LaunchArgs),
     /// Browse public models and their inference endpoints.
     Models {
         #[command(subcommand)]
@@ -163,14 +185,15 @@ impl Capability {
     }
 }
 
+#[allow(clippy::doc_markdown)]
 #[derive(Debug, Default, Clone, Args)]
 pub struct Page {
     /// Number of results per page, from 1 to 100. The API defaults to 20.
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
     pub limit: Option<u8>,
 
-    /// Cursor returned as `next_cursor` by the previous page.
-    #[arg(long)]
+    /// Cursor returned as next_cursor by the previous page.
+    #[arg(long, value_parser = valid_non_empty)]
     pub cursor: Option<String>,
 }
 
@@ -185,6 +208,32 @@ impl Page {
             query.push(("cursor".into(), cursor.clone()));
         }
         query
+    }
+}
+
+pub(crate) fn valid_resource_id(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err("cannot be empty".into());
+    }
+    if value.trim() != value || value.chars().any(char::is_control) {
+        return Err("cannot contain surrounding whitespace or control characters".into());
+    }
+    if matches!(value, "." | "..") {
+        return Err("cannot be '.' or '..'".into());
+    }
+    if value.len() > 128 {
+        return Err("cannot exceed 128 bytes".into());
+    }
+    Ok(value.to_owned())
+}
+
+pub(crate) fn valid_non_empty(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        Err("cannot be empty".into())
+    } else if value.chars().any(char::is_control) {
+        Err("cannot contain control characters".into())
+    } else {
+        Ok(value.to_owned())
     }
 }
 
@@ -228,6 +277,32 @@ mod tests {
     }
 
     #[test]
+    fn launch_preserves_agent_arguments_after_the_separator() {
+        let cli = Cli::try_parse_from([
+            "tokenchange",
+            "launch",
+            "--model",
+            "provider/model",
+            "--inference-key",
+            "ask_test",
+            "opencode",
+            "--",
+            "run",
+            "--model",
+            "native-model",
+            "two words",
+        ])
+        .expect("valid launch arguments");
+
+        let Command::Launch(launch) = cli.command else {
+            panic!("expected launch command");
+        };
+        assert!(matches!(launch.agent, launch::LaunchAgent::OpenCode));
+        assert_eq!(launch.model.as_deref(), Some("provider/model"));
+        assert_eq!(launch.args, ["run", "--model", "native-model", "two words"]);
+    }
+
+    #[test]
     fn page_serializes_only_present_values() {
         let page = Page {
             limit: Some(50),
@@ -249,5 +324,32 @@ mod tests {
         assert!(valid_idempotency_key("deploy key 123").is_err());
         assert!(valid_idempotency_key("").is_err());
         assert!(valid_idempotency_key("line\nbreak").is_err());
+    }
+
+    #[test]
+    fn validates_resource_ids_against_empty_and_dot_segments() {
+        assert!(valid_resource_id("model-1").is_ok());
+        assert!(valid_resource_id("anthropic/claude-sonnet").is_ok());
+        for bad in ["", "  ", ".", "..", " model-1", "model\n1"] {
+            assert!(valid_resource_id(bad).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn cli_debug_redacts_secrets() {
+        let cli = Cli::try_parse_from([
+            "tokenchange",
+            "--api-token",
+            "tcg_top_secret",
+            "launch",
+            "--inference-key",
+            "ask_top_secret",
+            "claude",
+        ])
+        .expect("parse");
+        let rendered = format!("{cli:?}");
+        assert!(!rendered.contains("tcg_top_secret"));
+        assert!(!rendered.contains("ask_top_secret"));
+        assert!(rendered.contains("[REDACTED]"));
     }
 }

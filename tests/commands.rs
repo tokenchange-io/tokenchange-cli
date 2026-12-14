@@ -229,7 +229,7 @@ async fn key_commands_cover_reads_and_mutations() {
     );
 
     expect_request(&server, "POST", "/v1/keys/key-1/rotate", &[], None).await;
-    invoke(&server, &["keys", "rotate", "key-1"]);
+    invoke(&server, &["keys", "rotate", "key-1", "--yes"]);
 
     expect_request(&server, "POST", "/v1/keys/key-1/revoke", &[], None).await;
     invoke(&server, &["keys", "revoke", "key-1", "--yes"]);
@@ -445,9 +445,16 @@ async fn provider_create_and_update_send_full_json_bodies() {
         })),
     )
     .await;
-    invoke(
-        &server,
-        &[
+    // Even if TOKENCHANGE_PROVIDER_BEARER_TOKEN is exported in the shell, update preserves
+    // the existing bearer token unless --bearer-token or --bearer-token-from-env is explicit.
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", server.uri())
+        .env("TOKENCHANGE_PROVIDER_BEARER_TOKEN", "ambient-other-secret")
+        .args([
+            "--json",
+            "--compact",
             "provider",
             "endpoints",
             "update",
@@ -462,8 +469,60 @@ async fn provider_create_and_update_send_full_json_bodies() {
             "0.2",
             "--slots",
             "16",
-        ],
-    );
+        ])
+        .assert()
+        .success()
+        .stdout("{\"ok\":true}\n");
+}
+
+#[tokio::test]
+async fn provider_update_reads_bearer_token_from_env_only_when_requested() {
+    let server = MockServer::start().await;
+    expect_request(
+        &server,
+        "PUT",
+        "/v1/provider/endpoints/endpoint-1",
+        &[],
+        Some(json!({
+            "url": "https://provider.example.com/v2",
+            "bearer_token": "explicit-env-secret",
+            "pricing": {
+                "input_per_million": "1",
+                "output_per_million": "3",
+                "cached_per_million": "0.2"
+            },
+            "slots": 16,
+            "capabilities": []
+        })),
+    )
+    .await;
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .env("TOKENCHANGE_BASE_URL", server.uri())
+        .env("TOKENCHANGE_PROVIDER_BEARER_TOKEN", "explicit-env-secret")
+        .args([
+            "--json",
+            "--compact",
+            "provider",
+            "endpoints",
+            "update",
+            "endpoint-1",
+            "--url",
+            "https://provider.example.com/v2",
+            "--bearer-token-from-env",
+            "--input-per-million",
+            "1",
+            "--output-per-million",
+            "3",
+            "--cached-per-million",
+            "0.2",
+            "--slots",
+            "16",
+        ])
+        .assert()
+        .success()
+        .stdout("{\"ok\":true}\n");
 }
 
 #[tokio::test]
@@ -527,6 +586,7 @@ async fn provider_lifecycle_commands_cover_all_routes() {
 #[test]
 fn destructive_commands_require_confirmation_without_a_tty() {
     for args in [
+        vec!["keys", "rotate", "key-1"],
         vec!["keys", "revoke", "key-1"],
         vec!["provider", "endpoints", "delete", "endpoint-1"],
     ] {
@@ -550,24 +610,26 @@ fn completions_generate_a_script_for_the_shell() {
         .assert()
         .success()
         .stdout(predicates::str::contains("tokenchange"));
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .args(["--json", "completions", "bash"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("shell script"));
 }
 
-#[test]
-fn missing_resources_exit_with_a_distinct_code() {
-    let server = tokio::runtime::Runtime::new()
-        .expect("runtime")
-        .block_on(async {
-            let server = MockServer::start().await;
-            Mock::given(method("GET"))
-                .and(path("/v1/models/missing"))
-                .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-                    "error": {"type": "not_found", "message": "No such model"}
-                })))
-                .expect(1)
-                .mount(&server)
-                .await;
-            server
-        });
+#[tokio::test]
+async fn missing_resources_exit_with_a_distinct_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models/missing"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": {"type": "not_found", "message": "No such model"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
 
     assert_cmd::Command::cargo_bin("tokenchange")
         .expect("binary should exist")
@@ -595,6 +657,33 @@ fn invalid_credentials_and_mutation_combinations_fail_cleanly() {
         .assert()
         .failure()
         .stderr(predicates::str::contains("the API token cannot be empty"));
+
+    assert_cmd::Command::cargo_bin("tokenchange")
+        .expect("binary should exist")
+        .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+        .args([
+            "--base-url",
+            "http://api.tokenchange.io",
+            "billing",
+            "balance",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("loopback"));
+
+    for bad_id_args in [
+        vec!["models", "get", ".."],
+        vec!["keys", "revoke", ".", "--yes"],
+        vec!["provider", "endpoints", "delete", "", "--yes"],
+    ] {
+        assert_cmd::Command::cargo_bin("tokenchange")
+            .expect("binary should exist")
+            .env("TOKENCHANGE_API_TOKEN", "tcg_test")
+            .env("TOKENCHANGE_BASE_URL", "https://api.tokenchange.io")
+            .args(bad_id_args)
+            .assert()
+            .code(2);
+    }
 
     for args in [
         vec![

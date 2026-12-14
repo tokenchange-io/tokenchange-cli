@@ -48,6 +48,7 @@ Your token stays in the operating system keychain—never in a plaintext config 
 | `tokenchange usage` | Read inference usage |
 | `tokenchange billing` | Read credit balance and billing transactions |
 | `tokenchange provider` | Manage provider endpoints and view earnings |
+| `tokenchange launch` | Run coding agents with session-only TokenChange configuration |
 | `tokenchange completions` | Generate a shell completion script |
 | `tokenchange update` | Check for updates or self-update |
 

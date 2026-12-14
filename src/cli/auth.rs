@@ -13,6 +13,10 @@ pub enum AuthCommand {
         /// Base URL of the saved login to activate.
         base_url: String,
     },
-    /// Remove the API token stored for the selected base URL.
-    Logout,
+    /// Revoke the CLI-provisioned launcher key and remove local credentials.
+    Logout {
+        /// Remove local credentials even if remote launcher-key revocation fails.
+        #[arg(long)]
+        force: bool,
+    },
 }

@@ -116,8 +116,17 @@ only and never prints tokens. Use it to discover which URL to pass to `auth swit
 tokenchange auth logout
 ```
 
-Logout deletes only the keychain entry for the selected base URL and reports whether an entry was
-removed. If that context is active, its saved active-URL entry is also cleared and later commands
+When the selected context has a CLI-provisioned launcher inference key, logout first revokes that
+exact key through the management API using its stored key ID. A key already missing remotely is
+accepted as revoked. Only then does logout delete the inference secret and management token from
+the OS keychain and report whether a management entry was removed. The operator-created management
+token itself is never revoked by `auth logout`.
+
+If remote revocation cannot be completed, logout fails and leaves both local credentials unchanged
+so you can reauthenticate or retry. Pass `--force` to remove local credentials anyway when remote
+revocation is impossible (for example, if the management token expired or the server is no longer
+reachable). Contexts without a stored launcher key require no network call.
+If the context is active, its saved active-URL entry is cleared after revocation and later commands
 return to the production default. Other saved contexts are preserved. Logout cannot unset
 `TOKENCHANGE_API_TOKEN`; an environment or command-line override remains active after logout until
 you remove it yourself.
@@ -139,7 +148,8 @@ Base URLs are selected in this order:
 3. The active context saved by the last successful `auth login` or `auth switch`
 4. The production default, `https://api.tokenchange.io`
 
-`--base-url` takes precedence over `TOKENCHANGE_BASE_URL`. HTTP and HTTPS URLs are supported; an
+`--base-url` takes precedence over `TOKENCHANGE_BASE_URL`. HTTPS URLs are supported for any host,
+and HTTP URLs are supported for loopback hosts (`localhost`, `127.0.0.1`, `::1`). An
 optional base path is preserved. URLs containing user information, a query, or a fragment are
 rejected.
 
@@ -162,8 +172,8 @@ Global options can appear before or after subcommands:
 | `--version` | — | Print the CLI version |
 | `--help` | — | Print contextual help |
 
-A `--yes` flag is available on the destructive `keys revoke` and `provider endpoints delete`
-commands to skip the confirmation prompt.
+A `--yes` flag is available on the disruptive `keys rotate`, `keys revoke`, and
+`provider endpoints delete` commands to skip the confirmation prompt.
 
 ## Local commands
 
@@ -173,14 +183,129 @@ commands to skip the confirmation prompt.
 | `tokenchange auth status` | Show the effective context and credential availability |
 | `tokenchange auth contexts` | List saved base-URL contexts and mark the active one |
 | `tokenchange auth switch <BASE_URL>` | Activate a previously saved base-URL login |
-| `tokenchange auth logout` | Delete the keychain token for the selected base URL |
+| `tokenchange auth logout` | Revoke the CLI-provisioned launcher key and delete local credentials |
 | `tokenchange update --check` | Check GitHub Releases without installing |
 | `tokenchange update` | Download and install the latest available update |
+| `tokenchange launch <AGENT>` | Launch a coding agent with session-only inference configuration |
 | `tokenchange completions <SHELL>` | Print a shell completion script |
 
-`auth status`, `auth switch`, and `auth logout` manage or inspect local keychain entries. `auth
-login` additionally makes an authenticated identity request to verify the supplied token. `update`
-uses the release service. All auth commands use the selected base URL to choose a keychain entry.
+`auth status` and `auth switch` manage or inspect local keychain entries. `auth login` additionally
+makes an authenticated identity request to verify the supplied token. `auth logout` also makes a
+revocation request when the selected context contains a CLI-provisioned launcher key. `update` uses
+the release service. All auth commands use the selected base URL to choose a keychain entry.
+
+## Coding agent launches
+
+`launch` starts an installed coding agent with TokenChange configuration scoped to that child
+process. It does not edit Claude, Codex, OpenCode, Aider, or shell configuration files, so running
+the agent normally in another terminal is unaffected.
+
+Log in with a management API token that has `keys:write`, then install the agent on your `PATH`.
+Launch uses that permission only when it needs to create an inference key; an existing `ask_` key
+can also be supplied explicitly:
+
+```sh
+tokenchange auth login
+tokenchange launch claude
+tokenchange launch codex
+tokenchange launch opencode
+tokenchange launch aider
+```
+
+Every launch reads `GET /v1/models` with that inference key. If `--model` is omitted, the session
+starts with the first model returned by the API. When supplied, `--model` is only an optional
+starting-model override and must name a model available to the key. Before starting the agent,
+TokenChange reports the starting model, the number of available models, and the command for
+switching models during the session:
+
+| Agent | Available models and in-session switching |
+| --- | --- |
+| Claude Code | `/model` lists every returned model through a session-only `modelPicker` |
+| Codex | `/model` lists every returned model through a session-only model catalog |
+| OpenCode | `/models` lists every returned model in the TokenChange provider |
+| Aider | `/model openai/<model-slug>` switches to any returned model |
+
+Use `--model '<model-slug>'` before the agent name only when you want a different starting model.
+Claude and Codex store their picker configuration in a temporary session directory, removed after
+the child exits. No permanent model catalog is written.
+
+To supply an explicit inference key on PowerShell, set `$env:TOKENCHANGE_API_KEY = 'ask_...'` for
+the current terminal; the launch command is otherwise identical. Linux, macOS, and
+Windows use direct native process creation—no bash, WSL, or command-shell wrapper is required.
+
+Use `--` before arguments intended for the agent. They are passed as separate arguments without
+shell evaluation, preserving spaces and leading dashes:
+
+```sh
+tokenchange launch --model '<model-slug>' codex -- exec 'summarize this repository'
+tokenchange launch --model '<model-slug>' claude -- --print 'explain this file'
+tokenchange launch --model '<model-slug>' opencode -- run 'review this change'
+```
+
+The target configurations are:
+
+| Target | Protocol and configuration mechanism |
+| --- | --- |
+| `claude` | Anthropic Messages at `/v1/messages`; process environment |
+| `codex` | OpenAI Responses at `/v1/responses`; session-only `-c` provider overrides |
+| `opencode` | OpenAI Chat Completions; `OPENCODE_CONFIG_CONTENT` overlay |
+| `aider` | OpenAI Chat Completions; process environment and model selection |
+
+OpenCode 2.x is required. It receives the current `providers` overlay and is started with
+`--standalone` so its background service cannot discard launch-specific configuration. Codex and
+Aider arguments follow their injected settings, allowing a later native agent option to take
+precedence where the agent supports that behavior.
+
+### Launch credentials and endpoints
+
+Explicit inference credentials are optional. Set `TOKENCHANGE_API_KEY` or pass `--inference-key`
+to use an existing `ask_` key for that invocation without storing it. Prefer the environment
+variable so the secret is not visible in shell history or process listings.
+
+Without an explicit key, launch loads the reusable inference key for the selected management
+context from the OS keychain. The normal `/v1/models` discovery validates it as part of launch:
+
+- A valid stored key is always reused. No management API calls or scope checks are needed.
+- If the key is missing, or inference returns `401` because it was revoked or is otherwise invalid,
+  launch resolves the management credential and checks `GET /v1/me` for `keys:write`.
+- With that scope, launch creates an all-endpoints inference key named
+  `tokenchange-launcher-key`, saves the secret in a separate per-context OS-keychain entry, and
+  retries discovery. Later launches reuse that secret rather than creating another key.
+- Transport errors and non-`401` responses do not trigger key creation. A token without
+  `keys:write` receives an actionable error before any create request.
+
+If no stored key can be used and management authentication is unavailable, run `tokenchange auth
+login` with `keys:write`, or supply `TOKENCHANGE_API_KEY` explicitly. Logging out of a management
+context first revokes its CLI-provisioned launcher key remotely, then removes its local management
+and inference credentials. The management token itself is not revoked.
+
+By default, the inference endpoint follows the same management context used for key selection.
+`auth switch` therefore changes both the stored key and the server it is used with:
+
+| Management context | Default inference endpoint |
+| --- | --- |
+| `https://api.tokenchange.io` | `https://inference.tokenchange.io` |
+| `https://api.staging.tokenchange.io` or `https://staging-api.tokenchange.io` | `https://inference.staging.tokenchange.io` |
+
+This prevents a staging key from being sent to production after `auth switch`. Custom management
+hosts must set `TOKENCHANGE_INFERENCE_BASE_URL` or `--inference-base-url`; there is no automatic
+production fallback for unknown contexts. An explicit inference URL always wins and may include an
+optional `/v1` suffix. When overriding a known production or staging management context with a
+different `--inference-base-url`, pass `--inference-key` or `TOKENCHANGE_API_KEY` explicitly so
+keychain credentials for the management context are never sent to an unrelated inference service.
+
+The management `TOKENCHANGE_API_TOKEN`, `TOKENCHANGE_BASE_URL`, and
+`TOKENCHANGE_PROVIDER_BEARER_TOKEN` variables are removed from the
+child environment so agent hooks and tools cannot accidentally inherit them.
+
+Configuration overlays contain an environment reference such as `{env:TOKENCHANGE_API_KEY}`, never
+the literal key. As with directly running a vendor CLI, the launched process and its descendants
+can read their own environment, including the inference credential.
+
+`launch` inherits the child's standard input, output, and error streams for interactive use.
+TokenChange does not capture or reformat agent output, and rejects `--json` for this command. On
+success or ordinary child failure, its exit status is propagated. A status outside the portable
+0–255 range becomes 1, and a Unix signal exit is represented as 128 plus the signal number.
 
 ## Resource commands
 
@@ -240,9 +365,9 @@ Otherwise the key uses the `all` scope. The `all` scope cannot be combined with 
 `endpoints` scope requires at least one endpoint ID. Key secrets are returned only by create and
 rotate; save them from the original successful response.
 
-`keys revoke` is irreversible and prompts for confirmation. Pass `--yes` to skip the prompt. Without
-`--yes`, the command refuses to run when standard input is not an interactive terminal, so scripts
-must opt in explicitly.
+`keys rotate` immediately invalidates the previous secret and `keys revoke` is irreversible; both
+prompt for confirmation. Pass `--yes` to skip the prompt. Without `--yes`, these commands refuse to
+run when standard input is not an interactive terminal, so scripts must opt in explicitly.
 
 ### Usage and billing
 
@@ -275,7 +400,9 @@ TOKENCHANGE_PROVIDER_BEARER_TOKEN='upstream-secret' \
 Pass the upstream credential through `TOKENCHANGE_PROVIDER_BEARER_TOKEN` rather than putting it in
 shell history. Provider endpoint updates fully replace the editable configuration. Supply every
 required URL, pricing, and slot value. Optional model name, context window, quantization, and
-capabilities reset or clear when omitted. Only the upstream bearer token is preserved when omitted.
+capabilities reset or clear when omitted. The upstream bearer token is preserved when omitted, even
+if `TOKENCHANGE_PROVIDER_BEARER_TOKEN` is exported in the shell; pass `--bearer-token-from-env` (or
+`--bearer-token`) on `update` to replace it explicitly.
 
 `provider endpoints delete` soft-retires an endpoint and prompts for confirmation. Pass `--yes` to
 skip the prompt; without it the command refuses to run outside an interactive terminal.
