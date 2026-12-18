@@ -46,7 +46,7 @@ pub fn plan(args: &LaunchArgs, context: &LaunchContext) -> Result<LaunchPlan, Er
         LaunchAgent::Claude => claude(context, &args.args),
         LaunchAgent::Codex => codex(context, &args.args),
         LaunchAgent::OpenCode => Ok(opencode::plan(context, &args.args)),
-        LaunchAgent::Aider => Ok(aider(context, &args.args)),
+        LaunchAgent::Aider => aider(context, &args.args),
     }
 }
 
@@ -54,6 +54,10 @@ fn claude(context: &LaunchContext, forwarded: &[OsString]) -> Result<LaunchPlan,
     let mut plan = LaunchPlan::new("claude", &context.key);
     plan.env("ANTHROPIC_AUTH_TOKEN", &context.key);
     plan.env("ANTHROPIC_BASE_URL", &context.anthropic_base_url);
+    plan.env(
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+        context.context_window.to_string(),
+    );
     for name in [
         "ANTHROPIC_MODEL",
         "ANTHROPIC_SMALL_FAST_MODEL",
@@ -114,6 +118,8 @@ fn codex(context: &LaunchContext, forwarded: &[OsString]) -> Result<LaunchPlan, 
                 "visibility": "list",
                 "supported_in_api": true,
                 "priority": priority,
+                "context_window": context.context_window,
+                "max_context_window": context.context_window,
                 "support_verbosity": false,
                 "truncation_policy": { "mode": "tokens", "limit": 10000 },
                 "experimental_supported_tools": []
@@ -141,6 +147,7 @@ fn codex(context: &LaunchContext, forwarded: &[OsString]) -> Result<LaunchPlan, 
         "model_providers.tokenchange.wire_api=\"responses\"".into(),
         "model_providers.tokenchange.requires_openai_auth=false".into(),
         format!("model_catalog_json={}", toml_string(catalog_path_str)),
+        format!("model_context_window={}", context.context_window),
         format!("model={}", toml_string(&context.initial_model)),
         format!("review_model={}", toml_string(&context.initial_model)),
     ];
@@ -152,15 +159,29 @@ fn codex(context: &LaunchContext, forwarded: &[OsString]) -> Result<LaunchPlan, 
     Ok(plan)
 }
 
-fn aider(context: &LaunchContext, forwarded: &[OsString]) -> LaunchPlan {
+fn aider(context: &LaunchContext, forwarded: &[OsString]) -> Result<LaunchPlan, Error> {
     let mut plan = LaunchPlan::new("aider", &context.key);
     plan.env("AIDER_OPENAI_API_KEY", &context.key);
     plan.env("AIDER_OPENAI_API_BASE", &context.openai_base_url);
+    let metadata = serde_json::Map::from_iter(context.models.iter().map(|model| {
+        (
+            format!("openai/{}", model.id),
+            json!({ "max_input_tokens": context.context_window }),
+        )
+    }));
+    let metadata_path = session_file(
+        &mut plan,
+        "aider",
+        "model-metadata.json",
+        &Value::Object(metadata),
+    )?;
     plan.args.push(OsString::from("--model"));
     plan.args
         .push(OsString::from(format!("openai/{}", context.initial_model)));
+    plan.args.push(OsString::from("--model-metadata-file"));
+    plan.args.push(metadata_path.into_os_string());
     plan.args.extend_from_slice(forwarded);
-    plan
+    Ok(plan)
 }
 
 fn model_description(model: &Model) -> String {

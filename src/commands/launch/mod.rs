@@ -107,7 +107,15 @@ async fn context(
     options: RequestOptions<'_>,
 ) -> Result<catalog::LaunchContext, Error> {
     if let Some(key) = explicit_key(args.inference_key.as_deref())? {
-        return catalog::discover(endpoint, key, args.model.as_deref(), timeout, options).await;
+        return catalog::discover(
+            endpoint,
+            key,
+            args.model.as_deref(),
+            args.context_window,
+            timeout,
+            options,
+        )
+        .await;
     }
 
     if endpoint.overrides_known_context {
@@ -162,6 +170,7 @@ where
             endpoint,
             &key.secret,
             args.model.as_deref(),
+            args.context_window,
             timeout,
             options,
         )
@@ -187,6 +196,7 @@ where
         endpoint,
         &key.secret,
         args.model.as_deref(),
+        args.context_window,
         timeout,
         options,
     )

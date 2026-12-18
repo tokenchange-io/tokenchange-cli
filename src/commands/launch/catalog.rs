@@ -29,6 +29,7 @@ pub struct LaunchContext {
     pub anthropic_base_url: String,
     pub openai_base_url: String,
     pub initial_model: String,
+    pub context_window: u32,
     pub models: Vec<Model>,
 }
 
@@ -93,6 +94,7 @@ pub async fn discover(
     endpoint: &InferenceEndpoint,
     key: &str,
     requested_model: Option<&str>,
+    context_window: u32,
     timeout: u64,
     options: RequestOptions<'_>,
 ) -> Result<LaunchContext, Error> {
@@ -108,6 +110,7 @@ pub async fn discover(
         anthropic_base_url: endpoint.anthropic_base_url.clone(),
         openai_base_url: endpoint.openai_base_url.clone(),
         initial_model,
+        context_window,
         models,
     })
 }
@@ -184,12 +187,13 @@ mod tests {
 
     #[test]
     fn inference_endpoint_follows_production_and_staging_management_contexts() {
-        use crate::cli::launch::LaunchAgent;
+        use crate::cli::launch::{DEFAULT_CONTEXT_WINDOW, LaunchAgent};
 
         let args = LaunchArgs {
             model: None,
             inference_key: None,
             inference_base_url: None,
+            context_window: DEFAULT_CONTEXT_WINDOW,
             agent: LaunchAgent::Claude,
             args: Vec::new(),
         };
@@ -214,12 +218,13 @@ mod tests {
 
     #[test]
     fn inference_endpoint_honors_explicit_urls_and_rejects_unknown_contexts() {
-        use crate::cli::launch::LaunchAgent;
+        use crate::cli::launch::{DEFAULT_CONTEXT_WINDOW, LaunchAgent};
 
         let mut args = LaunchArgs {
             model: None,
             inference_key: None,
             inference_base_url: Some("http://localhost:8080/custom/v1/".into()),
+            context_window: DEFAULT_CONTEXT_WINDOW,
             agent: LaunchAgent::Claude,
             args: Vec::new(),
         };
@@ -247,7 +252,7 @@ mod tests {
         use wiremock::matchers::{bearer_token, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        use crate::cli::launch::LaunchAgent;
+        use crate::cli::launch::{DEFAULT_CONTEXT_WINDOW, LaunchAgent};
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -264,13 +269,22 @@ mod tests {
             model: None,
             inference_key: Some("ask_test".into()),
             inference_base_url: Some(format!("{}/v1/", server.uri())),
+            context_window: DEFAULT_CONTEXT_WINDOW,
             agent: LaunchAgent::Claude,
             args: Vec::new(),
         };
         let endpoint = inference_endpoint(&args, "https://api.tokenchange.io").expect("endpoint");
-        let context = discover(&endpoint, "ask_test", None, 35, RequestOptions::default())
-            .await
-            .expect("discover models");
+        let context = discover(
+            &endpoint,
+            "ask_test",
+            None,
+            args.context_window,
+            35,
+            RequestOptions::default(),
+        )
+        .await
+        .expect("discover models");
         assert_eq!(context.initial_model, "provider/model");
+        assert_eq!(context.context_window, DEFAULT_CONTEXT_WINDOW);
     }
 }

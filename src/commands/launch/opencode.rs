@@ -22,7 +22,15 @@ fn overlay(context: &LaunchContext) -> Value {
     let models: Map<String, Value> = context
         .models
         .iter()
-        .map(|model| (model.id.clone(), json!({ "name": model.id })))
+        .map(|model| {
+            (
+                model.id.clone(),
+                json!({
+                    "name": model.id,
+                    "limit": { "context": context.context_window }
+                }),
+            )
+        })
         .collect();
     json!({
         "$schema": "https://opencode.ai/config.json",
@@ -60,6 +68,7 @@ mod tests {
             anthropic_base_url: "https://inference.example".into(),
             openai_base_url: "https://inference.example/v1".into(),
             initial_model: "model/a".into(),
+            context_window: 524_288,
             models: vec![model("model/a"), model("model/b")],
         };
         let config = overlay(&context);
@@ -73,8 +82,16 @@ mod tests {
             "model/a"
         );
         assert_eq!(
+            config["providers"]["tokenchange"]["models"]["model/a"]["limit"]["context"],
+            524_288
+        );
+        assert_eq!(
             config["providers"]["tokenchange"]["models"]["model/b"]["name"],
             "model/b"
+        );
+        assert_eq!(
+            config["providers"]["tokenchange"]["models"]["model/b"]["limit"]["context"],
+            524_288
         );
         assert!(config.get("provider").is_none());
         assert!(config.get("enabled_providers").is_none());

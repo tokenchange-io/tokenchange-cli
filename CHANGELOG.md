@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `launch` configures launched coding agents to assume a 512K-token context window by default. Use
+  `--context-window <TOKENS>` to override it; plain token counts and binary `K`/`M` suffixes such
+  as `256K` or `1M` are accepted. Claude Code receives `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, Codex
+  receives catalog `context_window`/`max_context_window` and a `model_context_window` override,
+  OpenCode models set `limit.context`, and Aider loads a temporary model-metadata file with
+  `max_input_tokens`.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
