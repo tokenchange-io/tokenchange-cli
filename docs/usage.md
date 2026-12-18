@@ -229,6 +229,21 @@ Use `--model '<model-slug>'` before the agent name only when you want a differen
 Claude and Codex store their picker configuration in a temporary session directory, removed after
 the child exits. No permanent model catalog is written.
 
+Every launched agent assumes a 512K-token (`524288`) context window by default. Override it with
+`--context-window <TOKENS>` before the agent name, using plain tokens or a binary `K` or `M` suffix
+such as `256K` or `1M`; values must be positive token counts within the 32-bit unsigned range.
+TokenChange applies the window through each harness's session-only configuration:
+
+- Claude Code sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
+- Codex sets `context_window` and `max_context_window` in its session model catalog and adds a
+  `model_context_window` override.
+- OpenCode sets `limit.context` on every model in the session provider overlay.
+- Aider loads a temporary model-metadata file that sets `max_input_tokens` for each model.
+
+```sh
+tokenchange launch --context-window 256K claude
+```
+
 To supply an explicit inference key on PowerShell, set `$env:TOKENCHANGE_API_KEY = 'ask_...'` for
 the current terminal; the launch command is otherwise identical. Linux, macOS, and
 Windows use direct native process creation—no bash, WSL, or command-shell wrapper is required.

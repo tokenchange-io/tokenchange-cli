@@ -303,6 +303,30 @@ mod tests {
     }
 
     #[test]
+    fn launch_defaults_context_window_to_512k_and_accepts_an_override() {
+        let cli = Cli::try_parse_from(["tokenchange", "launch", "claude"])
+            .expect("valid default launch arguments");
+        let Command::Launch(launch) = cli.command else {
+            panic!("expected launch command");
+        };
+        assert_eq!(launch.context_window, 524_288);
+        assert_eq!(launch.context_window, launch::DEFAULT_CONTEXT_WINDOW);
+
+        let cli =
+            Cli::try_parse_from(["tokenchange", "launch", "--context-window", "256K", "codex"])
+                .expect("valid context-window override");
+        let Command::Launch(launch) = cli.command else {
+            panic!("expected launch command");
+        };
+        assert_eq!(launch.context_window, 262_144);
+
+        assert!(
+            Cli::try_parse_from(["tokenchange", "launch", "--context-window", "0", "aider"])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn page_serializes_only_present_values() {
         let page = Page {
             limit: Some(50),

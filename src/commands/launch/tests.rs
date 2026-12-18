@@ -6,13 +6,14 @@ use serde_json::Value;
 use super::agents::{self, LaunchPlan};
 use super::catalog::{LaunchContext, Model};
 use super::opencode;
-use crate::cli::launch::{LaunchAgent, LaunchArgs};
+use crate::cli::launch::{DEFAULT_CONTEXT_WINDOW, LaunchAgent, LaunchArgs};
 
 fn args(agent: LaunchAgent) -> LaunchArgs {
     LaunchArgs {
         model: Some("provider/model".into()),
         inference_key: Some("ask_test".into()),
         inference_base_url: Some("https://inference.example/v1/".into()),
+        context_window: DEFAULT_CONTEXT_WINDOW,
         agent,
         args: Vec::new(),
     }
@@ -30,6 +31,7 @@ fn context(initial_model: &str) -> LaunchContext {
         anthropic_base_url: "https://inference.example".into(),
         openai_base_url: "https://inference.example/v1".into(),
         initial_model: initial_model.into(),
+        context_window: DEFAULT_CONTEXT_WINDOW,
         models: vec![model(initial_model), model("provider/other")],
     }
 }
@@ -71,6 +73,7 @@ fn claude_exposes_the_live_catalog_in_its_session_model_picker() {
         env_text(&plan, "ANTHROPIC_BASE_URL"),
         "https://inference.example"
     );
+    assert_eq!(env_text(&plan, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "524288");
     assert_eq!(env_text(&plan, "ANTHROPIC_MODEL"), "provider/model");
     assert_eq!(
         env_text(&plan, "ANTHROPIC_SMALL_FAST_MODEL"),
@@ -140,6 +143,11 @@ fn codex_catalog_contains_all_models_and_is_removed_after_the_session() {
     assert!(
         arguments
             .iter()
+            .any(|argument| argument == "model_context_window=524288")
+    );
+    assert!(
+        arguments
+            .iter()
             .any(|argument| argument == "model=\"model/with spaces\"")
     );
     assert_eq!(&plan.args[plan.args.len() - args.args.len()..], args.args);
@@ -151,7 +159,10 @@ fn codex_catalog_contains_all_models_and_is_removed_after_the_session() {
     )
     .expect("Codex catalog JSON");
     assert_eq!(catalog["models"][0]["slug"], "model/with spaces");
+    assert_eq!(catalog["models"][0]["context_window"], 524_288);
+    assert_eq!(catalog["models"][0]["max_context_window"], 524_288);
     assert_eq!(catalog["models"][1]["slug"], "provider/other");
+    assert_eq!(catalog["models"][1]["context_window"], 524_288);
     drop(plan);
     assert!(!session_directory.exists());
 }
@@ -171,8 +182,16 @@ fn opencode_uses_a_v2_overlay_without_literal_keys() {
         "provider/model"
     );
     assert_eq!(
+        overlay["providers"]["tokenchange"]["models"]["provider/model"]["limit"]["context"],
+        524_288
+    );
+    assert_eq!(
         overlay["providers"]["tokenchange"]["models"]["provider/other"]["name"],
         "provider/other"
+    );
+    assert_eq!(
+        overlay["providers"]["tokenchange"]["models"]["provider/other"]["limit"]["context"],
+        524_288
     );
     assert!(!overlay.to_string().contains("ask_test"));
     assert_no_secret_in_arguments(&plan);
@@ -184,10 +203,91 @@ fn aider_uses_openai_chat_completions() {
         agents::plan(&args(LaunchAgent::Aider), &context("provider/model")).expect("Aider plan");
     assert_eq!(plan.program, "aider");
     assert_eq!(plan.args[..2], ["--model", "openai/provider/model"]);
+    assert_eq!(plan.args[2], "--model-metadata-file");
     assert_eq!(env_text(&plan, "AIDER_OPENAI_API_KEY"), "ask_test");
     assert_eq!(
         env_text(&plan, "AIDER_OPENAI_API_BASE"),
         "https://inference.example/v1"
+    );
+
+    let metadata_path = plan.args[3]
+        .clone()
+        .into_string()
+        .expect("UTF-8 metadata path");
+    let session_directory = plan
+        .session_directory
+        .as_ref()
+        .expect("Aider session directory")
+        .path()
+        .to_owned();
+    let metadata: Value =
+        serde_json::from_slice(&fs::read(&metadata_path).expect("read Aider metadata"))
+            .expect("Aider metadata JSON");
+    assert_eq!(
+        metadata["openai/provider/model"]["max_input_tokens"],
+        524_288
+    );
+    assert_eq!(
+        metadata["openai/provider/other"]["max_input_tokens"],
+        524_288
+    );
+    drop(plan);
+    assert!(!session_directory.exists());
+}
+
+#[test]
+fn overridden_context_window_reaches_every_harness() {
+    let mut context = context("provider/model");
+    context.context_window = 262_144;
+
+    let claude = agents::plan(&args(LaunchAgent::Claude), &context).expect("Claude plan");
+    assert_eq!(
+        env_text(&claude, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
+        "262144"
+    );
+
+    let codex = agents::plan(&args(LaunchAgent::Codex), &context).expect("Codex plan");
+    let codex_arguments: Vec<_> = codex
+        .args
+        .iter()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        codex_arguments
+            .iter()
+            .any(|argument| argument == "model_context_window=262144")
+    );
+    let codex_directory = codex
+        .session_directory
+        .as_ref()
+        .expect("Codex session directory")
+        .path();
+    let catalog: Value = serde_json::from_slice(
+        &fs::read(codex_directory.join("models.json")).expect("read Codex catalog"),
+    )
+    .expect("Codex catalog JSON");
+    assert_eq!(catalog["models"][0]["context_window"], 262_144);
+    assert_eq!(catalog["models"][0]["max_context_window"], 262_144);
+
+    let opencode = opencode::plan(&context, &[]);
+    let overlay: Value = serde_json::from_str(env_text(&opencode, "OPENCODE_CONFIG_CONTENT"))
+        .expect("OpenCode overlay JSON");
+    assert_eq!(
+        overlay["providers"]["tokenchange"]["models"]["provider/model"]["limit"]["context"],
+        262_144
+    );
+
+    let aider = agents::plan(&args(LaunchAgent::Aider), &context).expect("Aider plan");
+    let metadata_path = aider.args[3]
+        .clone()
+        .into_string()
+        .expect("UTF-8 metadata path");
+    let metadata: Value =
+        serde_json::from_slice(&fs::read(&metadata_path).expect("read Aider metadata"))
+            .expect("Aider metadata JSON");
+    assert_eq!(
+        metadata["openai/provider/model"]["max_input_tokens"],
+        262_144
     );
 }
 

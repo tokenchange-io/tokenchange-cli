@@ -12,7 +12,10 @@ use std::{env, fs, process};
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     for (name, value) in env::vars() {
-        if name.starts_with("ANTHROPIC_") || name.starts_with("TOKENCHANGE_") {
+        if name.starts_with("ANTHROPIC_")
+            || name.starts_with("CLAUDE_CODE_")
+            || name.starts_with("TOKENCHANGE_")
+        {
             println!("{name}={value}");
         }
     }
@@ -117,11 +120,32 @@ async fn launch_discovers_models_and_exposes_them_through_the_child_picker() {
             server.uri()
         )))
         .stdout(predicate::str::contains("ANTHROPIC_MODEL=provider/model"))
+        .stdout(predicate::str::contains(
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288",
+        ))
         .stdout(predicate::str::contains("provider/other"))
         .stdout(predicate::str::contains("--child-flag|two words"))
         .stdout(predicate::str::contains("TOKENCHANGE_API_TOKEN=").not())
         .stdout(predicate::str::contains("TOKENCHANGE_BASE_URL=").not())
         .stdout(predicate::str::contains("TOKENCHANGE_PROVIDER_BEARER_TOKEN=").not());
+}
+
+#[tokio::test]
+async fn launch_applies_an_explicit_context_window() {
+    let server = model_server("ask_test").await;
+    let fixture = ClaudeFixture::new();
+    let mut command = command(&server);
+    fixture.configure(&mut command);
+    command.env("TOKENCHANGE_API_KEY", "ask_test").args([
+        "launch",
+        "--context-window",
+        "256K",
+        "claude",
+    ]);
+
+    command.assert().success().stdout(predicate::str::contains(
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144",
+    ));
 }
 
 #[tokio::test]
@@ -187,6 +211,15 @@ async fn launch_rejects_management_tokens_and_json_output() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("non-default --inference-base-url"));
+
+    let mut invalid_context = command(&server);
+    invalid_context
+        .env("TOKENCHANGE_API_KEY", "ask_test")
+        .args(["launch", "--context-window", "0", "claude"]);
+    invalid_context
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("positive token count"));
 }
 
 #[tokio::test]

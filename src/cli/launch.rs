@@ -3,6 +3,9 @@ use std::fmt;
 
 use clap::{Args, ValueEnum};
 
+/// Default context window assumed by launched coding agents: 512K tokens.
+pub const DEFAULT_CONTEXT_WINDOW: u32 = 512 * 1024;
+
 #[allow(clippy::doc_markdown)]
 #[derive(Args)]
 pub struct LaunchArgs {
@@ -17,6 +20,16 @@ pub struct LaunchArgs {
     /// Inference URL override. By default it follows the selected management context.
     #[arg(long, env = "TOKENCHANGE_INFERENCE_BASE_URL")]
     pub inference_base_url: Option<String>,
+
+    /// Context window in tokens assumed by the launched agent. Defaults to 512K (524288);
+    /// supports K and M suffixes such as 512K or 1M.
+    #[arg(
+        long,
+        value_name = "TOKENS",
+        default_value_t = DEFAULT_CONTEXT_WINDOW,
+        value_parser = parse_context_window
+    )]
+    pub context_window: u32,
 
     /// Coding agent to launch.
     #[arg(value_enum)]
@@ -37,6 +50,7 @@ impl fmt::Debug for LaunchArgs {
                 &self.inference_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("inference_base_url", &self.inference_base_url)
+            .field("context_window", &self.context_window)
             .field("agent", &self.agent)
             .field("args", &self.args)
             .finish()
@@ -80,6 +94,31 @@ fn valid_model(value: &str) -> Result<String, String> {
     }
 }
 
+fn parse_context_window(value: &str) -> Result<u32, String> {
+    let (digits, multiplier) = match value.as_bytes().last() {
+        Some(b'k' | b'K') => (&value[..value.len() - 1], 1024_u64),
+        Some(b'm' | b'M') => (&value[..value.len() - 1], 1024_u64 * 1024),
+        _ => (value, 1_u64),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(
+            "must be a positive token count, optionally with a K or M suffix (for example 524288 or 512K)"
+                .into(),
+        );
+    }
+    let count = digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|count| count.checked_mul(multiplier))
+        .and_then(|tokens| u32::try_from(tokens).ok())
+        .filter(|tokens| *tokens > 0)
+        .ok_or_else(|| {
+            "must be a positive token count between 1 and 4294967295 (for example 524288 or 512K)"
+                .to_owned()
+        })?;
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +130,30 @@ mod tests {
         assert!(valid_model("").is_err());
         assert!(valid_model(" model").is_err());
         assert!(valid_model("model\nignored=true").is_err());
+    }
+
+    #[test]
+    fn parses_context_windows_with_optional_binary_suffixes() {
+        assert_eq!(parse_context_window("524288"), Ok(524_288));
+        assert_eq!(parse_context_window("512K"), Ok(524_288));
+        assert_eq!(parse_context_window("512k"), Ok(524_288));
+        assert_eq!(parse_context_window("1M"), Ok(1_048_576));
+        for invalid in [
+            "",
+            "0",
+            "0K",
+            "-1",
+            "512KB",
+            "512 K",
+            " 512K",
+            "context",
+            "4294967296",
+            "4096M",
+        ] {
+            assert!(
+                parse_context_window(invalid).is_err(),
+                "{invalid:?} should fail"
+            );
+        }
     }
 }
