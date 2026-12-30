@@ -119,11 +119,11 @@ async fn model_commands_cover_the_catalog_routes() {
         &server,
         "GET",
         "/v1/models",
-        &[("capability", "tools")],
+        &[("capability", "uncensored")],
         None,
     )
     .await;
-    invoke(&server, &["models", "list", "--capability", "tools"]);
+    invoke(&server, &["models", "list", "--capability", "uncensored"]);
 
     expect_request(&server, "GET", "/v1/models/model-1", &[], None).await;
     invoke(&server, &["models", "get", "model-1"]);

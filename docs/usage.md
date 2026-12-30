@@ -360,9 +360,15 @@ Filter the catalog by capabilities, quantization, throughput, sorting, and pagin
 
 ```sh
 tokenchange models list --capability tools
+tokenchange models list --capability uncensored
 tokenchange models endpoints list anthropic/claude-sonnet \
   --sort throughput --order desc --min-output-tokens-per-sec 42.5
 ```
+
+Model tables include `has_free_endpoints` and `has_uncensored_endpoints` as **Free Endpoints** and
+**Uncensored Endpoints**. These indicate that at least one publicly visible endpoint is free or
+reports the `uncensored` capability. Use `--capability uncensored` to list matching models or filter
+a model's endpoints.
 
 ### Inference keys
 
