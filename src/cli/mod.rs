@@ -171,6 +171,7 @@ pub enum Capability {
     StructuredOutput,
     Reasoning,
     Vision,
+    Uncensored,
 }
 
 impl Capability {
@@ -181,6 +182,7 @@ impl Capability {
             Self::StructuredOutput => "structured_output",
             Self::Reasoning => "reasoning",
             Self::Vision => "vision",
+            Self::Uncensored => "uncensored",
         }
     }
 }

@@ -44,6 +44,14 @@ const MODEL_COLUMNS: &[Column] = &[
         field: "capabilities",
         label: "Capabilities",
     },
+    Column {
+        field: "has_free_endpoints",
+        label: "Free Endpoints",
+    },
+    Column {
+        field: "has_uncensored_endpoints",
+        label: "Uncensored Endpoints",
+    },
 ];
 const ENDPOINT_COLUMNS: &[Column] = &[
     Column {
@@ -660,6 +668,8 @@ mod tests {
                 "description": "A very long description that does not belong in a table",
                 "parameters": "70B",
                 "capabilities": ["tools", "vision"],
+                "has_free_endpoints": true,
+                "has_uncensored_endpoints": false,
                 "weights_url": "https://example.com/not-needed",
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:00Z"
@@ -670,6 +680,10 @@ mod tests {
         assert!(output.contains("Model ID"));
         assert!(output.contains("70B"));
         assert!(output.contains("tools, vision"));
+        assert!(output.contains("Free Endpoints"));
+        assert!(output.contains("Uncensored Endpoints"));
+        assert!(output.contains("true"));
+        assert!(output.contains("false"));
         assert!(!output.contains("description"));
         assert!(!output.contains("weights"));
         assert!(!output.contains("created_at"));
@@ -682,12 +696,16 @@ mod tests {
             "id": model_id,
             "slug": "publisher/model",
             "description": "Only available in JSON",
+            "has_free_endpoints": true,
+            "has_uncensored_endpoints": false,
             "weights_url": "https://example.com/not-needed",
             "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z"
         }));
         assert!(output.contains(&format!("ID: {model_id}")));
         assert!(output.contains("Slug: publisher/model"));
+        assert!(output.contains("Has Free Endpoints: true"));
+        assert!(output.contains("Has Uncensored Endpoints: false"));
         assert!(!output.contains("description"));
         assert!(!output.contains("Only available"));
         assert!(!output.contains('┌'));

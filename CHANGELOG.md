@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- Model lists show free and uncensored endpoint properties, and `--capability uncensored` filters
+  models and endpoints or declares the provider-reported capability on provider endpoints.
+
 ## [0.3.1] - 2026-12-18
 
 ### Added
