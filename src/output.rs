@@ -115,6 +115,14 @@ const TRANSACTION_COLUMNS: &[Column] = &[
         label: "Kind",
     },
     Column {
+        field: "model_id",
+        label: "Model",
+    },
+    Column {
+        field: "endpoint_id",
+        label: "Endpoint",
+    },
+    Column {
         field: "amount_micro",
         label: "Amount",
     },
@@ -758,6 +766,28 @@ mod tests {
         assert!(output.contains('2'));
         assert!(!output.contains("1500000"));
         assert!(!output.contains("(micro)"));
+    }
+
+    #[test]
+    fn transactions_show_model_and_endpoint_when_present() {
+        let output = human_output_with_view(
+            &json!({
+                "data": [{
+                    "id": "txn-1",
+                    "kind": "spend",
+                    "model_id": "llama-3.1-8b",
+                    "endpoint_id": "ep-abc",
+                    "amount_micro": -1_500_000_i64,
+                    "balance_after_micro": 2_000_000_i64,
+                    "created_at": "2026-01-01T00:00:00Z"
+                }]
+            }),
+            OutputView::Transactions,
+        );
+        assert!(output.contains("Model"));
+        assert!(output.contains("Endpoint"));
+        assert!(output.contains("llama-3.1-8b"));
+        assert!(output.contains("ep-abc"));
     }
 
     #[test]

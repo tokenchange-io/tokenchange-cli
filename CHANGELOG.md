@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+### Added
+
+- `billing transactions` shows the model and endpoint of each spend and earn entry.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
